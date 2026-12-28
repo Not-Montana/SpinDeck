@@ -154,8 +154,15 @@ jobs:
           # Fast non-recursive BFS DLL bundler using static PE import tables (never hangs)
           BIN="$MINGW_PREFIX/bin"
           OBJDUMP="$(command -v llvm-objdump || command -v objdump)"
+          # Copy core DLLs explicitly in case llvm-objdump format varies, then BFS all transitive deps
+          for pat in "libmpv-*.dll" "libcdio*.dll" "libgtk-4-*.dll"; do
+            cp "$BIN"/$pat "$OUT/" 2>/dev/null || true
+          done
           declare -A seen
           queue=("$OUT/spindeck.exe")
+          for seeded in "$OUT"/*.dll; do
+            [[ -f "$seeded" ]] && queue+=("$seeded")
+          done
           while IFS= read -r -d '' mod; do
             queue+=("$mod")
           done < <(find "$MINGW_PREFIX/lib/gdk-pixbuf-2.0" -name '*.dll' -print0 2>/dev/null)
@@ -163,6 +170,7 @@ jobs:
             cur="${queue[0]}"
             queue=("${queue[@]:1}")
             while read -r dll; do
+              dll="${dll%$'\r'}"
               [[ -z "$dll" ]] && continue
               key="${dll,,}"
               [[ -n "${seen[$key]:-}" ]] && continue
@@ -171,7 +179,7 @@ jobs:
                 cp "$BIN/$dll" "$OUT/$dll"
                 queue+=("$OUT/$dll")
               fi
-            done < <("$OBJDUMP" -p "$cur" 2>/dev/null | awk '/DLL Name:/{print $3}')
+            done < <("$OBJDUMP" -p "$cur" 2>/dev/null | awk 'tolower($0) ~ /dll name:/ {print $3}')
           done
           echo "Bundled $(ls -1 "$OUT"/*.dll 2>/dev/null | wc -l) DLLs"
           mkdir -p "$OUT/share/glib-2.0/schemas" "$OUT/lib"

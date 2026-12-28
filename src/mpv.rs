@@ -67,10 +67,12 @@ const MPV_RENDER_PARAM_FLIP_Y: c_int = 4;
 
 const MPV_RENDER_UPDATE_FRAME: u64 = 1;
 const GL_FRAMEBUFFER_BINDING: u32 = 0x8CA6;
-const LC_NUMERIC: c_int = 1;
-
 #[cfg(unix)]
-#[link(name = "c")]
+const LC_NUMERIC: c_int = 1;
+#[cfg(windows)]
+const LC_NUMERIC: c_int = 4;
+
+#[cfg_attr(unix, link(name = "c"))]
 extern "C" {
     fn setlocale(category: c_int, locale: *const c_char) -> *mut c_char;
 }
@@ -502,11 +504,8 @@ pub struct MpvPlayer {
 impl MpvPlayer {
     pub fn new(config: &AppConfig) -> Result<Self, String> {
         unsafe {
-            #[cfg(unix)]
-            {
-                let c_locale = CString::new("C").unwrap();
-                setlocale(LC_NUMERIC, c_locale.as_ptr());
-            }
+            let c_locale = CString::new("C").unwrap();
+            setlocale(LC_NUMERIC, c_locale.as_ptr());
 
             let handle = mpv_create();
             if handle.is_null() {
