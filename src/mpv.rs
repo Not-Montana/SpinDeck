@@ -529,6 +529,11 @@ impl MpvPlayer {
             player.set_option_str("bluray-uo-restriction", "disabled");
             player.set_option_str("sub-auto", "fuzzy");
             player.set_option_str("audio-display", "no");
+            player.set_option_str("framedrop", "vo");
+            player.set_option_str("video-sync", "audio");
+            player.set_option_str("cache", "yes");
+            player.set_option_str("demuxer-max-bytes", "150MiB");
+            player.set_option_str("hwdec-codecs", "all");
             player.apply_config(config);
 
             let err = mpv_initialize(handle);

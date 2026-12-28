@@ -74,7 +74,7 @@ impl Default for AppConfig {
             volume: 85.0,
             dvd_region: "auto".to_string(),
             bluray_region: "auto".to_string(),
-            hwdec: "auto-copy".to_string(),
+            hwdec: "auto-safe".to_string(),
             osd_timeout_secs: 5,
             optical_device: String::new(),
             preferred_audio_lang: "eng".to_string(),

@@ -85,6 +85,9 @@ impl SpinningDisc {
         let sp_tick = spectrum.clone();
         let src_tick = spectrum_source.clone();
         area.add_tick_callback(move |widget, _| {
+            if !widget.is_mapped() {
+                return gtk4::glib::ControlFlow::Continue;
+            }
             if let Some(ref viz) = *src_tick.borrow() {
                 *sp_tick.borrow_mut() = viz.snapshot();
             }
