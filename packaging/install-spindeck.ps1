@@ -12,9 +12,15 @@ Write-Host "==> Installing SpinDeck to $InstallDir ..."
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 Copy-Item -Force (Join-Path $ScriptDir "spindeck.exe") $ExePath
 
-# Copy bundled DLLs if present
+# Copy bundled DLLs and GTK4 runtime folders if present
 Get-ChildItem -Path $ScriptDir -Filter "*.dll" -ErrorAction SilentlyContinue | ForEach-Object {
     Copy-Item -Force $_.FullName (Join-Path $InstallDir $_.Name)
+}
+foreach ($dir in @("share", "lib")) {
+    $srcDir = Join-Path $ScriptDir $dir
+    if (Test-Path $srcDir) {
+        Copy-Item -Recurse -Force $srcDir (Join-Path $InstallDir $dir)
+    }
 }
 
 # Detect Windows dark/light theme for the icon

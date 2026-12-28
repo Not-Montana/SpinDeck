@@ -73,10 +73,35 @@ jobs:
           cargo build --release --target x86_64-pc-windows-gnu
       - name: Package Windows x64 zip
         run: |
-          mkdir -p dist/spindeck-win-x64
-          cp target/x86_64-pc-windows-gnu/release/spindeck.exe dist/spindeck-win-x64/
-          cp assets/spindeck-darkmode.ico assets/spindeck-lightmode.ico dist/spindeck-win-x64/
-          cp packaging/install-spindeck.ps1 dist/spindeck-win-x64/
+          OUT=dist/spindeck-win-x64
+          mkdir -p "$OUT"
+          cp target/x86_64-pc-windows-gnu/release/spindeck.exe "$OUT/"
+          cp assets/spindeck-darkmode.ico assets/spindeck-lightmode.ico "$OUT/"
+          cp packaging/install-spindeck.ps1 "$OUT/"
+          # Recursively bundle all required MSYS2 UCRT64 runtime DLLs
+          copy_deps() {
+            local file="$1"
+            ldd "$file" 2>/dev/null | awk '/=> \//{print $3}' | while read -r dep; do
+              case "$dep" in
+                "$MINGW_PREFIX"/*)
+                  local base
+                  base="$(basename "$dep")"
+                  if [[ ! -f "$OUT/$base" && -f "$dep" ]]; then
+                    cp "$dep" "$OUT/$base"
+                    copy_deps "$OUT/$base"
+                  fi
+                  ;;
+              esac
+            done
+          }
+          copy_deps "$OUT/spindeck.exe"
+          find "$MINGW_PREFIX/lib/gdk-pixbuf-2.0" -name '*.dll' 2>/dev/null | while read -r mod; do
+            copy_deps "$mod"
+          done
+          echo "Bundled $(ls -1 "$OUT"/*.dll 2>/dev/null | wc -l) DLLs"
+          mkdir -p "$OUT/share/glib-2.0/schemas" "$OUT/lib"
+          cp -r "$MINGW_PREFIX/share/glib-2.0/schemas/"* "$OUT/share/glib-2.0/schemas/"
+          cp -r "$MINGW_PREFIX/lib/gdk-pixbuf-2.0" "$OUT/lib/"
           powershell -Command "Compress-Archive -Path dist/spindeck-win-x64/* -DestinationPath dist/spindeck-windows-x86_64.zip -Force"
       - uses: actions/upload-artifact@v4
         with:
@@ -118,10 +143,35 @@ jobs:
           cargo build --release --target aarch64-pc-windows-gnullvm
       - name: Package Windows ARM64 zip
         run: |
-          mkdir -p dist/spindeck-win-arm64
-          cp target/aarch64-pc-windows-gnullvm/release/spindeck.exe dist/spindeck-win-arm64/
-          cp assets/spindeck-darkmode.ico assets/spindeck-lightmode.ico dist/spindeck-win-arm64/
-          cp packaging/install-spindeck.ps1 dist/spindeck-win-arm64/
+          OUT=dist/spindeck-win-arm64
+          mkdir -p "$OUT"
+          cp target/aarch64-pc-windows-gnullvm/release/spindeck.exe "$OUT/"
+          cp assets/spindeck-darkmode.ico assets/spindeck-lightmode.ico "$OUT/"
+          cp packaging/install-spindeck.ps1 "$OUT/"
+          # Recursively bundle all required MSYS2 CLANGARM64 runtime DLLs
+          copy_deps() {
+            local file="$1"
+            ldd "$file" 2>/dev/null | awk '/=> \//{print $3}' | while read -r dep; do
+              case "$dep" in
+                "$MINGW_PREFIX"/*)
+                  local base
+                  base="$(basename "$dep")"
+                  if [[ ! -f "$OUT/$base" && -f "$dep" ]]; then
+                    cp "$dep" "$OUT/$base"
+                    copy_deps "$OUT/$base"
+                  fi
+                  ;;
+              esac
+            done
+          }
+          copy_deps "$OUT/spindeck.exe"
+          find "$MINGW_PREFIX/lib/gdk-pixbuf-2.0" -name '*.dll' 2>/dev/null | while read -r mod; do
+            copy_deps "$mod"
+          done
+          echo "Bundled $(ls -1 "$OUT"/*.dll 2>/dev/null | wc -l) DLLs"
+          mkdir -p "$OUT/share/glib-2.0/schemas" "$OUT/lib"
+          cp -r "$MINGW_PREFIX/share/glib-2.0/schemas/"* "$OUT/share/glib-2.0/schemas/"
+          cp -r "$MINGW_PREFIX/lib/gdk-pixbuf-2.0" "$OUT/lib/"
           powershell -Command "Compress-Archive -Path dist/spindeck-win-arm64/* -DestinationPath dist/spindeck-windows-arm64.zip -Force"
       - uses: actions/upload-artifact@v4
         with:
