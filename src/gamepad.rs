@@ -91,20 +91,25 @@ extern "C" {
     fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
 }
 
+#[cfg(unix)]
 const fn ior(nr: c_ulong, size: c_ulong) -> c_ulong {
     (2 << 30) | ((b'E' as c_ulong) << 8) | nr | (size << 16)
 }
 
+#[cfg(unix)]
 const EVIOCGID: c_ulong = ior(0x02, std::mem::size_of::<InputId>() as c_ulong);
 
+#[cfg(unix)]
 const fn eviocgname(len: usize) -> c_ulong {
     ior(0x06, len as c_ulong)
 }
 
+#[cfg(unix)]
 const fn eviocgbit(ev: u16, len: usize) -> c_ulong {
     ior(0x20 + ev as c_ulong, len as c_ulong)
 }
 
+#[cfg(unix)]
 const fn eviocgabs(abs: u16) -> c_ulong {
     ior(
         0x40 + abs as c_ulong,
