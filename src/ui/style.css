@@ -1,0 +1,991 @@
+/* SpinDeck — Midnight Console OS (10-foot Living Room TV Aesthetic) */
+
+/* Suppress GTK4's thin rectangular :focus-visible outline globally so every
+   element uses its own thick, rounded border + glow highlight. */
+*:focus,
+*:focus-visible {
+    outline-style: none;
+    outline-width: 0;
+    outline-color: transparent;
+}
+
+window.spindeck-window {
+    background:
+        radial-gradient(ellipse 68% 58% at 76% 42%, rgba(28, 178, 255, 0.24) 0%, rgba(16, 86, 178, 0.14) 38%, rgba(6, 10, 24, 0.0) 74%),
+        radial-gradient(ellipse 56% 52% at 24% 82%, rgba(92, 54, 198, 0.22) 0%, rgba(14, 24, 62, 0.0) 68%),
+        radial-gradient(ellipse 80% 45% at 50% 0%, rgba(26, 48, 108, 0.34) 0%, rgba(6, 10, 24, 0.0) 64%),
+        linear-gradient(155deg, #090f24 0%, #060b1a 48%, #040712 100%);
+    color: #f4f7ff;
+    font-family: "Inter", "Cantarell", "Noto Sans", sans-serif;
+}
+
+window.exit-dialog {
+    background: transparent;
+}
+
+/* Top Floating Pill Navigation Bar */
+.topbar {
+    background: linear-gradient(180deg, rgba(4, 8, 20, 0.72) 0%, rgba(4, 8, 20, 0.0) 100%);
+    padding: 26px 46px 14px 46px;
+}
+
+.brand-title {
+    font-size: 20px;
+    font-weight: 800;
+    letter-spacing: 0.16em;
+    color: #f4f8ff;
+}
+
+.nav-dock {
+    background: rgba(16, 26, 52, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    border-radius: 999px;
+    padding: 8px 10px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+}
+
+button.nav-pill {
+    background: transparent;
+    border: 3px solid transparent;
+    border-radius: 999px;
+    color: rgba(226, 236, 255, 0.78);
+    font-size: 15px;
+    font-weight: 600;
+    padding: 8px 19px;
+    transition: all 140ms ease;
+}
+
+window:not(.cursor-hidden) button.nav-pill:hover {
+    background: rgba(255, 255, 255, 0.10);
+    color: #ffffff;
+}
+
+button.nav-pill:focus,
+button.nav-pill:focus-visible {
+    outline: none;
+    border-color: #2de5ff;
+    background: rgba(45, 229, 255, 0.22);
+    color: #ffffff;
+    box-shadow: 0 0 0 3px rgba(45, 229, 255, 0.36);
+}
+
+button.nav-pill-active {
+    background: linear-gradient(135deg, #f2faff 0%, #c8f5ff 100%);
+    border-color: rgba(255, 255, 255, 0.85);
+    color: #061424;
+    font-weight: 800;
+    box-shadow: 0 6px 20px rgba(45, 229, 255, 0.35);
+}
+
+window:not(.cursor-hidden) button.nav-pill-active:hover,
+button.nav-pill-active:focus {
+    background: #ffffff;
+    color: #04101d;
+    border-color: #2de5ff;
+    box-shadow: 0 0 0 3px rgba(45, 229, 255, 0.42), 0 8px 24px rgba(45, 229, 255, 0.42);
+}
+
+.controller-indicator {
+    font-size: 18px;
+    color: rgba(210, 224, 255, 0.38);
+    padding: 4px 8px;
+    border-radius: 999px;
+}
+
+.controller-indicator-active {
+    color: #2de5ff;
+    text-shadow: 0 0 12px rgba(45, 229, 255, 0.72);
+}
+
+.clock-label {
+    font-size: 20px;
+    font-weight: 600;
+    color: rgba(240, 246, 255, 0.88);
+    font-variant-numeric: tabular-nums;
+}
+
+.status-toast {
+    background: rgba(10, 18, 40, 0.92);
+    border: 1px solid rgba(45, 229, 255, 0.65);
+    border-radius: 999px;
+    padding: 10px 24px;
+    color: #eefaff;
+    font-size: 15px;
+    font-weight: 600;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55), 0 0 24px rgba(45, 229, 255, 0.22);
+}
+
+/* Unboxed Full-Bleed Console Hero Stage */
+.hero-stage {
+    padding: 20px 56px 10px 56px;
+}
+
+.hero-eyebrow {
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: 0.22em;
+    color: rgba(226, 238, 255, 0.74);
+}
+
+.hero-title {
+    font-size: 54px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    color: #ffffff;
+}
+
+.hero-badge {
+    background: rgba(18, 48, 86, 0.72);
+    border: 1px solid rgba(45, 229, 255, 0.58);
+    border-radius: 999px;
+    padding: 5px 14px;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.12em;
+    color: #5eeeff;
+}
+
+.hero-badge-dvd {
+    background: rgba(88, 52, 12, 0.72);
+    border-color: rgba(251, 191, 36, 0.62);
+    color: #ffd56e;
+}
+
+.hero-badge-audio {
+    background: rgba(68, 28, 98, 0.72);
+    border-color: rgba(216, 148, 255, 0.62);
+    color: #e8c2ff;
+}
+
+.hero-subtitle {
+    font-size: 19px;
+    color: rgba(218, 230, 255, 0.76);
+}
+
+.section-heading {
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.16em;
+    color: rgba(206, 222, 252, 0.62);
+}
+
+/* Console Pill Buttons */
+button.tv-btn {
+    background: rgba(255, 255, 255, 0.10);
+    border: 3px solid rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    color: #f4f8ff;
+    font-size: 16px;
+    font-weight: 700;
+    padding: 12px 25px;
+    transition: all 140ms ease;
+}
+
+window:not(.cursor-hidden) button.tv-btn:hover {
+    background: rgba(255, 255, 255, 0.18);
+    border-color: rgba(110, 232, 255, 0.55);
+}
+
+button.tv-btn:focus,
+button.tv-btn:focus-visible {
+    outline: none;
+    background: rgba(45, 229, 255, 0.26);
+    border-color: #2de5ff;
+    box-shadow: 0 0 0 4px rgba(45, 229, 255, 0.42), 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+button.tv-btn-primary {
+    background: linear-gradient(135deg, #27e8ff 0%, #24c6f5 100%);
+    border: 2px solid rgba(190, 250, 255, 0.85);
+    color: #041320;
+    font-weight: 800;
+    box-shadow: 0 8px 30px rgba(34, 211, 255, 0.38);
+}
+
+window:not(.cursor-hidden) button.tv-btn-primary:hover,
+button.tv-btn-primary:focus {
+    background: linear-gradient(135deg, #62f1ff 0%, #39d8ff 100%);
+    border-color: #ffffff;
+    color: #03101b;
+    box-shadow: 0 0 0 4px rgba(45, 229, 255, 0.45), 0 14px 40px rgba(34, 211, 255, 0.56);
+}
+
+/* Tall Rounded Console Carousel Cards */
+button.console-card {
+    background: rgba(14, 22, 46, 0.68);
+    border: 4px solid rgba(255, 255, 255, 0.11);
+    border-radius: 22px;
+    padding: 8px;
+    color: #f4f8ff;
+    min-width: 176px;
+    transition: all 150ms ease;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.32);
+}
+
+window:not(.cursor-hidden) button.console-card:hover {
+    border-color: rgba(88, 232, 255, 0.68);
+    background: rgba(20, 32, 66, 0.84);
+}
+
+button.console-card:focus,
+button.console-card:focus-visible {
+    outline: none;
+    border-color: #2de5ff;
+    background: rgba(22, 40, 82, 0.94);
+    box-shadow: 0 0 0 4px rgba(45, 229, 255, 0.46), 0 18px 42px rgba(10, 140, 210, 0.46);
+}
+
+.card-art-frame {
+    border-radius: 15px;
+    min-height: 126px;
+}
+
+.card-thumb-overlay {
+    border-radius: 14px;
+    background: rgba(8, 14, 30, 0.85);
+}
+
+picture.card-thumb {
+    border-radius: 14px;
+}
+
+.card-title-row {
+    padding: 10px 6px 4px 6px;
+}
+
+.card-active-dot {
+    font-size: 11px;
+    color: #2de5ff;
+}
+
+button.media-card {
+    background: rgba(14, 22, 46, 0.72);
+    border: 4px solid rgba(255, 255, 255, 0.10);
+    border-radius: 22px;
+    padding: 12px;
+    color: #f4f8ff;
+    transition: all 140ms ease;
+}
+
+window:not(.cursor-hidden) button.media-card:hover {
+    border-color: rgba(88, 232, 255, 0.64);
+    background: rgba(22, 34, 68, 0.88);
+}
+
+button.media-card:focus,
+button.media-card:focus-visible {
+    outline: none;
+    border-color: #2de5ff;
+    background: rgba(26, 46, 90, 0.95);
+    box-shadow: 0 0 0 4px rgba(45, 229, 255, 0.44), 0 16px 36px rgba(0, 0, 0, 0.52);
+}
+
+.media-badge {
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    background: rgba(8, 16, 36, 0.78);
+    border: 1px solid rgba(45, 229, 255, 0.45);
+    color: #8eeeff;
+}
+
+.media-badge-dvd {
+    border-color: rgba(251, 191, 36, 0.55);
+    color: #ffd570;
+}
+
+.media-badge-bd {
+    border-color: rgba(74, 160, 255, 0.65);
+    color: #a8d4ff;
+}
+
+.media-badge-audio {
+    border-color: rgba(204, 128, 255, 0.60);
+    color: #e6beff;
+}
+
+.media-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: #f6f9ff;
+}
+
+.media-sub {
+    font-size: 12px;
+    color: rgba(200, 218, 248, 0.72);
+}
+
+button.filter-pill {
+    background: rgba(16, 26, 52, 0.66);
+    border: 2px solid rgba(255, 255, 255, 0.12);
+    border-radius: 999px;
+    padding: 9px 22px;
+    font-size: 14px;
+    font-weight: 700;
+    color: rgba(226, 236, 255, 0.82);
+}
+
+button.filter-pill-active {
+    background: linear-gradient(135deg, #27e8ff 0%, #24c6f5 100%);
+    border-color: rgba(210, 252, 255, 0.90);
+    color: #041320;
+    font-weight: 800;
+}
+
+button.filter-pill:focus {
+    outline: none;
+    border-color: #2de5ff;
+    box-shadow: 0 0 0 3px rgba(45, 229, 255, 0.36);
+}
+
+.tv-entry {
+    background: rgba(10, 18, 38, 0.82);
+    border: 3px solid rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    min-height: 40px;
+    padding: 6px 18px;
+    font-size: 15px;
+    font-weight: 600;
+    color: #f4f8ff;
+}
+
+.tv-entry:focus,
+.tv-entry:focus-visible,
+.tv-entry:focus-within {
+    outline: none;
+    border-color: #2de5ff;
+    box-shadow: 0 0 0 3px rgba(45, 229, 255, 0.34);
+}
+
+/* Unified Settings DropDown & Switch styling */
+dropdown.tv-dropdown > button {
+    background: rgba(10, 18, 38, 0.82);
+    border: 3px solid rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    min-height: 40px;
+    padding: 6px 18px;
+    font-size: 15px;
+    font-weight: 700;
+    color: #f4f8ff;
+    box-shadow: none;
+}
+
+window:not(.cursor-hidden) dropdown.tv-dropdown > button:hover {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(110, 232, 255, 0.55);
+}
+
+dropdown.tv-dropdown > button:focus,
+dropdown.tv-dropdown > button:focus-visible {
+    outline: none;
+    border-color: #2de5ff;
+    background: rgba(45, 229, 255, 0.22);
+    box-shadow: 0 0 0 3px rgba(45, 229, 255, 0.34);
+}
+
+dropdown.tv-dropdown popover > contents {
+    background: rgba(10, 18, 38, 0.96);
+    border: 2px solid rgba(45, 229, 255, 0.35);
+    border-radius: 16px;
+    padding: 6px;
+    color: #f4f8ff;
+}
+
+dropdown.tv-dropdown popover listview > row {
+    border-radius: 10px;
+    padding: 8px 14px;
+    font-size: 15px;
+    font-weight: 600;
+    color: #f4f8ff;
+}
+
+dropdown.tv-dropdown popover listview > row:selected,
+window:not(.cursor-hidden) dropdown.tv-dropdown popover listview > row:hover {
+    background: rgba(45, 229, 255, 0.24);
+    color: #ffffff;
+}
+
+switch.tv-switch {
+    background: rgba(255, 255, 255, 0.14);
+    border: 3px solid rgba(255, 255, 255, 0.18);
+    border-radius: 999px;
+    min-width: 58px;
+    min-height: 32px;
+}
+
+switch.tv-switch:checked {
+    background: linear-gradient(135deg, #27e8ff 0%, #24c6f5 100%);
+    border-color: rgba(190, 250, 255, 0.85);
+}
+
+switch.tv-switch:focus,
+switch.tv-switch:focus-visible {
+    outline: none;
+    border-color: #2de5ff;
+    box-shadow: 0 0 0 3px rgba(45, 229, 255, 0.38);
+}
+
+switch.tv-switch > slider {
+    min-width: 24px;
+    min-height: 24px;
+    border-radius: 999px;
+    background: #ffffff;
+}
+
+/* Video Player Overlay OSD */
+.video-top-osd {
+    background: linear-gradient(180deg, rgba(4, 8, 20, 0.88) 0%, rgba(4, 8, 20, 0.0) 100%);
+    padding: 20px 36px 32px 36px;
+}
+
+.video-bottom-osd {
+    background: linear-gradient(0deg, rgba(4, 8, 20, 0.94) 0%, rgba(6, 12, 28, 0.72) 60%, rgba(4, 8, 20, 0.0) 100%);
+    padding: 36px 36px 24px 36px;
+}
+
+.video-title-osd {
+    font-size: 26px;
+    font-weight: 800;
+    color: #ffffff;
+}
+
+.video-sub-osd {
+    font-size: 14px;
+    color: rgba(214, 230, 255, 0.80);
+}
+
+.disc-menu-pill {
+    background: linear-gradient(135deg, #27e8ff 0%, #3b82f6 100%);
+    border: 1px solid rgba(220, 250, 255, 0.80);
+    border-radius: 999px;
+    padding: 6px 16px;
+    font-size: 12px;
+    font-weight: 900;
+    letter-spacing: 0.14em;
+    color: #041320;
+    box-shadow: 0 4px 20px rgba(45, 229, 255, 0.45);
+}
+
+button.osd-btn {
+    background: rgba(255, 255, 255, 0.10);
+    border: 3px solid rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    padding: 8px 17px;
+    font-size: 14px;
+    font-weight: 700;
+    color: #f4f8ff;
+}
+
+window:not(.cursor-hidden) button.osd-btn:hover {
+    background: rgba(255, 255, 255, 0.20);
+}
+
+button.osd-btn:focus,
+button.osd-btn:focus-visible {
+    outline: none;
+    border-color: #2de5ff;
+    background: rgba(45, 229, 255, 0.28);
+    box-shadow: 0 0 0 3px rgba(45, 229, 255, 0.40);
+}
+
+button.osd-btn-accent {
+    background: rgba(45, 229, 255, 0.22);
+    border-color: rgba(45, 229, 255, 0.58);
+}
+
+/* Remote Drawer for DVD / Blu-ray Disc Menus */
+.remote-drawer {
+    background: rgba(9, 16, 36, 0.90);
+    border: 1px solid rgba(45, 229, 255, 0.32);
+    border-radius: 26px;
+    padding: 20px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72), 0 0 28px rgba(45, 229, 255, 0.12);
+}
+
+.drawer-title {
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.18em;
+    color: #6ceeff;
+}
+
+button.dpad-btn {
+    background: rgba(24, 38, 72, 0.88);
+    border: 3px solid rgba(255, 255, 255, 0.14);
+    border-radius: 16px;
+    min-width: 58px;
+    min-height: 48px;
+    font-size: 17px;
+    font-weight: 800;
+    color: #f4f8ff;
+}
+
+button.dpad-btn:focus,
+button.dpad-btn:focus-visible,
+window:not(.cursor-hidden) button.dpad-btn:hover {
+    outline: none;
+    border-color: #2de5ff;
+    background: rgba(45, 229, 255, 0.30);
+    box-shadow: 0 0 0 3px rgba(45, 229, 255, 0.36);
+}
+
+button.dpad-ok {
+    background: linear-gradient(135deg, #27e8ff, #24c6f5);
+    border-color: rgba(210, 252, 255, 0.88);
+    color: #041320;
+}
+
+button.bd-red {
+    background: rgba(220, 38, 38, 0.86);
+    border: 2px solid rgba(255, 190, 190, 0.4);
+    border-radius: 999px;
+    min-width: 52px;
+    padding: 6px 8px;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 800;
+}
+
+button.bd-green {
+    background: rgba(22, 163, 74, 0.86);
+    border: 2px solid rgba(190, 255, 210, 0.4);
+    border-radius: 999px;
+    min-width: 52px;
+    padding: 6px 8px;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 800;
+}
+
+button.bd-yellow {
+    background: rgba(202, 138, 4, 0.90);
+    border: 2px solid rgba(255, 240, 180, 0.42);
+    border-radius: 999px;
+    min-width: 52px;
+    padding: 6px 8px;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 800;
+}
+
+button.bd-blue {
+    background: rgba(37, 99, 235, 0.88);
+    border: 2px solid rgba(190, 220, 255, 0.42);
+    border-radius: 999px;
+    min-width: 52px;
+    padding: 6px 8px;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 800;
+}
+
+button.bd-red:focus,
+button.bd-green:focus,
+button.bd-yellow:focus,
+button.bd-blue:focus {
+    outline: none;
+    border-color: #ffffff;
+    box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.35);
+}
+
+/* Progress scrubber */
+scale.tv-seek trough {
+    min-height: 7px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.16);
+}
+
+scale.tv-seek highlight {
+    border-radius: 999px;
+    background: linear-gradient(90deg, #27e8ff, #60a5fa);
+}
+
+scale.tv-seek slider {
+    min-width: 18px;
+    min-height: 18px;
+    border-radius: 999px;
+    background: #ffffff;
+    box-shadow: 0 0 14px rgba(45, 229, 255, 0.92);
+}
+
+.time-label {
+    font-size: 14px;
+    font-weight: 700;
+    color: rgba(232, 242, 255, 0.90);
+    font-variant-numeric: tabular-nums;
+}
+
+/* Audio CD / Music Stage */
+.audio-panel {
+    background: rgba(12, 20, 44, 0.68);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    border-radius: 26px;
+    padding: 26px;
+}
+
+button.track-row {
+    background: transparent;
+    border: 3px solid transparent;
+    border-radius: 14px;
+    padding: 11px 15px;
+    color: rgba(226, 238, 255, 0.86);
+}
+
+window:not(.cursor-hidden) button.track-row:hover {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+button.track-row:focus,
+button.track-row:focus-visible {
+    outline: none;
+    border-color: #2de5ff;
+    background: rgba(45, 229, 255, 0.22);
+    box-shadow: 0 0 0 3px rgba(45, 229, 255, 0.34);
+}
+
+button.track-row-active {
+    background: rgba(45, 229, 255, 0.16);
+    border-color: rgba(45, 229, 255, 0.55);
+    color: #ffffff;
+}
+
+.settings-row {
+    background: rgba(14, 22, 46, 0.68);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 20px;
+    min-height: 64px;
+    padding: 12px 24px;
+}
+
+button.settings-btn {
+    background: rgba(10, 18, 38, 0.82);
+    border: 3px solid rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    min-height: 40px;
+    padding: 6px 20px;
+    font-size: 15px;
+    font-weight: 700;
+    color: #f4f8ff;
+}
+
+window:not(.cursor-hidden) button.settings-btn:hover {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(110, 232, 255, 0.55);
+}
+
+button.settings-btn:focus,
+button.settings-btn:focus-visible {
+    outline: none;
+    border-color: #2de5ff;
+    background: rgba(45, 229, 255, 0.22);
+    box-shadow: 0 0 0 3px rgba(45, 229, 255, 0.34);
+}
+
+/* 10-Foot Controller & Trackpad On-Screen Keyboard */
+.osk-panel {
+    background: rgba(8, 14, 30, 0.96);
+    border: 2px solid rgba(45, 229, 255, 0.38);
+    border-radius: 26px;
+    padding: 18px 22px 20px 22px;
+    box-shadow: 0 28px 80px rgba(0, 0, 0, 0.78), 0 0 32px rgba(45, 229, 255, 0.14);
+}
+
+.osk-preview {
+    font-size: 20px;
+    font-weight: 700;
+    color: #f4f8ff;
+    padding: 2px 6px;
+}
+
+.osk-preview-empty {
+    color: rgba(200, 218, 245, 0.45);
+}
+
+button.osk-key {
+    background: rgba(22, 34, 66, 0.92);
+    border: 2px solid rgba(255, 255, 255, 0.12);
+    border-radius: 14px;
+    min-width: 58px;
+    min-height: 48px;
+    font-size: 18px;
+    font-weight: 700;
+    color: #f4f8ff;
+    transition: all 90ms ease;
+}
+
+window:not(.cursor-hidden) button.osk-key:hover {
+    background: rgba(45, 229, 255, 0.20);
+    border-color: rgba(110, 232, 255, 0.60);
+}
+
+button.osk-key:focus,
+button.osk-key:focus-visible {
+    outline: none;
+    background: rgba(45, 229, 255, 0.30);
+    border-color: #2de5ff;
+    color: #ffffff;
+    box-shadow: 0 0 0 3px rgba(45, 229, 255, 0.42);
+}
+
+button.osk-key-wide {
+    min-width: 86px;
+    font-size: 15px;
+}
+
+button.osk-key-space {
+    min-width: 280px;
+    font-size: 14px;
+    letter-spacing: 0.14em;
+}
+
+button.osk-key-done {
+    min-width: 112px;
+    font-size: 15px;
+    background: linear-gradient(135deg, #27e8ff 0%, #24c6f5 100%);
+    border-color: rgba(190, 250, 255, 0.85);
+    color: #041320;
+    font-weight: 800;
+}
+
+button.osk-key-done:focus,
+button.osk-key-done:focus-visible {
+    background: linear-gradient(135deg, #62f1ff 0%, #39d8ff 100%);
+    border-color: #ffffff;
+    color: #03101b;
+    box-shadow: 0 0 0 4px rgba(45, 229, 255, 0.48);
+}
+
+/* Alternate Accent Themes */
+window.theme-amber button.nav-pill:focus,
+window.theme-amber button.tv-btn:focus,
+window.theme-amber button.console-card:focus,
+window.theme-amber button.media-card:focus,
+window.theme-amber button.osd-btn:focus,
+window.theme-amber button.settings-btn:focus,
+window.theme-amber button.osk-key:focus {
+    border-color: #ffb84d;
+    box-shadow: 0 0 0 4px rgba(255, 184, 77, 0.40);
+}
+
+window.theme-amber button.tv-btn-primary,
+window.theme-amber button.osk-key-done {
+    background: linear-gradient(135deg, #ffc45c 0%, #ff9924 100%);
+    border-color: rgba(255, 232, 186, 0.90);
+    color: #1f1103;
+}
+
+window.theme-emerald button.nav-pill:focus,
+window.theme-emerald button.tv-btn:focus,
+window.theme-emerald button.console-card:focus,
+window.theme-emerald button.media-card:focus,
+window.theme-emerald button.osd-btn:focus,
+window.theme-emerald button.settings-btn:focus,
+window.theme-emerald button.osk-key:focus {
+    border-color: #34f5a5;
+    box-shadow: 0 0 0 4px rgba(52, 245, 165, 0.38);
+}
+
+window.theme-emerald button.tv-btn-primary,
+window.theme-emerald button.osk-key-done {
+    background: linear-gradient(135deg, #42f5ad 0%, #10c97f 100%);
+    border-color: rgba(196, 255, 230, 0.90);
+    color: #031c12;
+}
+
+.media-stats-pill {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    color: #a9e9ff;
+    background: rgba(14, 28, 56, 0.72);
+    border: 1px solid rgba(45, 229, 255, 0.30);
+    border-radius: 999px;
+    padding: 3px 12px;
+    margin-top: 4px;
+}
+
+/* Full-Screen Nautilus-Style Controller File Browser */
+.fb-root {
+    background: #1d1d20;
+}
+
+.fb-sidebar {
+    background: #2b2b2f;
+    border-right: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 18px 14px;
+}
+
+.fb-sidebar-title {
+    font-size: 20px;
+    font-weight: 800;
+    color: #f4f6fa;
+    padding: 6px 12px 10px 12px;
+}
+
+.fb-sidebar-sep {
+    min-height: 1px;
+    background: rgba(255, 255, 255, 0.10);
+    margin: 8px 10px;
+}
+
+button.fb-sidebar-item {
+    background: transparent;
+    border: 2px solid transparent;
+    border-radius: 14px;
+    color: #e4e7ee;
+    font-size: 16px;
+    font-weight: 600;
+    padding: 12px 16px;
+}
+
+window:not(.cursor-hidden) button.fb-sidebar-item:hover {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+button.fb-sidebar-item-active {
+    background: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+}
+
+button.fb-sidebar-item:focus,
+button.fb-sidebar-item:focus-visible {
+    outline: none;
+    border-color: #2de5ff;
+    background: rgba(45, 229, 255, 0.20);
+    color: #ffffff;
+    box-shadow: 0 0 0 3px rgba(45, 229, 255, 0.34);
+}
+
+.fb-main {
+    background: #1d1d20;
+}
+
+.fb-toolbar {
+    padding: 16px 24px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+button.fb-nav-btn {
+    background: rgba(255, 255, 255, 0.06);
+    border: 2px solid transparent;
+    border-radius: 12px;
+    color: #f4f6fa;
+    font-size: 24px;
+    font-weight: 700;
+    min-width: 48px;
+    min-height: 44px;
+}
+
+button.fb-nav-btn:focus,
+button.fb-nav-btn:focus-visible {
+    outline: none;
+    border-color: #2de5ff;
+    background: rgba(45, 229, 255, 0.22);
+}
+
+.fb-breadcrumb-bar {
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+    padding: 4px 10px;
+}
+
+button.fb-crumb {
+    background: transparent;
+    border: 2px solid transparent;
+    border-radius: 8px;
+    color: rgba(235, 240, 248, 0.72);
+    font-size: 16px;
+    font-weight: 600;
+    padding: 6px 10px;
+}
+
+button.fb-crumb-current {
+    color: #ffffff;
+    font-weight: 800;
+}
+
+button.fb-crumb:focus,
+button.fb-crumb:focus-visible {
+    outline: none;
+    border-color: #2de5ff;
+    color: #ffffff;
+}
+
+.fb-crumb-sep {
+    color: rgba(255, 255, 255, 0.35);
+    font-size: 16px;
+}
+
+button.fb-tile {
+    background: transparent;
+    border: 3px solid transparent;
+    border-radius: 18px;
+    padding: 18px 14px;
+    min-width: 158px;
+    min-height: 148px;
+    transition: all 100ms ease;
+}
+
+window:not(.cursor-hidden) button.fb-tile:hover {
+    background: rgba(255, 255, 255, 0.07);
+}
+
+button.fb-tile-selected {
+    background: rgba(45, 229, 255, 0.16);
+    border-color: rgba(45, 229, 255, 0.65);
+}
+
+button.fb-tile:focus,
+button.fb-tile:focus-visible {
+    outline: none;
+    background: rgba(45, 229, 255, 0.22);
+    border-color: #2de5ff;
+    box-shadow: 0 0 0 4px rgba(45, 229, 255, 0.38);
+}
+
+.fb-tile-icon-folder {
+    font-size: 56px;
+    color: #7cc4fa;
+}
+
+.fb-tile-icon-file {
+    font-size: 46px;
+    color: #b7e9ff;
+}
+
+.fb-tile-label {
+    font-size: 15px;
+    font-weight: 600;
+    color: #f4f6fa;
+}
+
+.fb-hint-bar {
+    padding: 10px 18px 14px 18px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+/* Intentional audio stage shown over video canvas when a playlist plays an audio track */
+.video-audio-stage {
+    background: radial-gradient(circle at 50% 42%, #111e42 0%, #070d20 55%, #030612 100%);
+}
+
+.settings-label {
+    font-size: 17px;
+    font-weight: 700;
+    color: #f4f8ff;
+}
+
+.settings-desc {
+    font-size: 14px;
+    color: rgba(200, 218, 248, 0.76);
+}
+
+.hint-bar {
+    background: rgba(4, 8, 20, 0.55);
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    padding: 9px 46px;
+    font-size: 12px;
+    color: rgba(196, 214, 246, 0.66);
+}

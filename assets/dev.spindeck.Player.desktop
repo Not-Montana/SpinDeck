@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=SpinDeck
+GenericName=Optical Disc & Media Player
+Comment=10-foot TV optical disc and local media player with interactive DVD/Blu-ray disc menus
+Exec=/home/montana/Projects/Antigravity/spindeck/target/release/spindeck %U
+Icon=dev.spindeck.Player
+Terminal=false
+Categories=AudioVideo;Player;Video;Audio;
+MimeType=application/x-cd-image;application/x-iso9660-image;video/mp4;video/x-matroska;video/x-msvideo;video/webm;audio/flac;audio/mpeg;
+StartupWMClass=dev.spindeck.Player
+Keywords=DVD;Blu-ray;CD;ISO;Media;Player;

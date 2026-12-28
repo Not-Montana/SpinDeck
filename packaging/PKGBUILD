@@ -1,0 +1,46 @@
+# Maintainer: SpinDeck Contributors
+pkgname=spindeck
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="TV-style optical disc and media player for Linux with interactive DVD/Blu-ray disc menus"
+arch=('x86_64')
+url="https://github.com/spindeck/spindeck"
+license=('MIT')
+depends=(
+    'mpv'
+    'gtk4'
+    'libepoxy'
+    'libcdio'
+    'libcdio-paranoia'
+    'libdvdread'
+    'libdvdnav'
+    'libbluray'
+    'ffmpeg'
+    'flac'
+    'libarchive'
+    '7zip'
+)
+optdepends=(
+    'libdvdcss: encrypted commercial DVD playback'
+    'libaacs: encrypted Blu-ray playback'
+    'libbdplus: BD+ Blu-ray playback'
+    'jre-openjdk: BD-J Java Blu-ray menus'
+    'steam-devices: udev rules for Steam Controller'
+    'libpulse: parec capture for live FFT audio visualizer'
+    'pipewire: pw-record fallback for live FFT audio visualizer'
+)
+makedepends=('cargo')
+source=()
+
+build() {
+    cd "${startdir}/.."
+    cargo build --release --offline
+}
+
+package() {
+    cd "${startdir}/.."
+    install -Dm755 "target/release/spindeck" "${pkgdir}/usr/bin/spindeck"
+    install -Dm644 "assets/spindeck-darkmode.png" "${pkgdir}/usr/share/icons/hicolor/512x512/apps/dev.spindeck.Player.png"
+    install -Dm644 "assets/spindeck-darkmode.svg" "${pkgdir}/usr/share/icons/hicolor/scalable/apps/dev.spindeck.Player.svg"
+    install -Dm644 "assets/dev.spindeck.Player.desktop" "${pkgdir}/usr/share/applications/dev.spindeck.Player.desktop"
+}
