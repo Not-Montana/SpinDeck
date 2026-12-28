@@ -55,6 +55,7 @@ jobs:
         with:
           msystem: UCRT64
           update: true
+          path-type: inherit
           install: >-
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-pkgconf
@@ -65,7 +66,9 @@ jobs:
         with:
           targets: x86_64-pc-windows-gnu
       - name: Build Windows x64
-        run: cargo build --release --target x86_64-pc-windows-gnu
+        run: |
+          export PATH="$PATH:$(cygpath -u "${CARGO_HOME:-$USERPROFILE/.cargo}")/bin"
+          cargo build --release --target x86_64-pc-windows-gnu
       - name: Package Windows x64 zip
         run: |
           mkdir -p dist/spindeck-win-x64
@@ -95,6 +98,7 @@ jobs:
         with:
           msystem: CLANGARM64
           update: true
+          path-type: inherit
           install: >-
             mingw-w64-clang-aarch64-clang
             mingw-w64-clang-aarch64-pkgconf
@@ -105,7 +109,9 @@ jobs:
         with:
           targets: aarch64-pc-windows-gnullvm
       - name: Build Windows ARM64
-        run: cargo build --release --target aarch64-pc-windows-gnullvm
+        run: |
+          export PATH="$PATH:$(cygpath -u "${CARGO_HOME:-$USERPROFILE/.cargo}")/bin"
+          cargo build --release --target aarch64-pc-windows-gnullvm
       - name: Package Windows ARM64 zip
         run: |
           mkdir -p dist/spindeck-win-arm64
