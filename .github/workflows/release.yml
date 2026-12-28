@@ -9,6 +9,7 @@ on:
 jobs:
   build-linux-x64:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout repository (SHA-256)
         run: |
@@ -40,6 +41,7 @@ jobs:
 
   build-windows-x64:
     runs-on: windows-latest
+    timeout-minutes: 25
     defaults:
       run:
         shell: msys2 {0}
@@ -78,25 +80,26 @@ jobs:
           cp target/x86_64-pc-windows-gnu/release/spindeck.exe "$OUT/"
           cp assets/spindeck-darkmode.ico assets/spindeck-lightmode.ico "$OUT/"
           cp packaging/install-spindeck.ps1 "$OUT/"
-          # Recursively bundle all required MSYS2 UCRT64 runtime DLLs
-          copy_deps() {
-            local file="$1"
-            ldd "$file" 2>/dev/null | awk '/=> \//{print $3}' | while read -r dep; do
-              case "$dep" in
-                "$MINGW_PREFIX"/*)
-                  local base
-                  base="$(basename "$dep")"
-                  if [[ ! -f "$OUT/$base" && -f "$dep" ]]; then
-                    cp "$dep" "$OUT/$base"
-                    copy_deps "$OUT/$base"
-                  fi
-                  ;;
-              esac
-            done
-          }
-          copy_deps "$OUT/spindeck.exe"
-          find "$MINGW_PREFIX/lib/gdk-pixbuf-2.0" -name '*.dll' 2>/dev/null | while read -r mod; do
-            copy_deps "$mod"
+          # Fast non-recursive BFS DLL bundler using static PE import tables (never hangs)
+          BIN="$MINGW_PREFIX/bin"
+          declare -A seen
+          queue=("$OUT/spindeck.exe")
+          while IFS= read -r -d '' mod; do
+            queue+=("$mod")
+          done < <(find "$MINGW_PREFIX/lib/gdk-pixbuf-2.0" -name '*.dll' -print0 2>/dev/null)
+          while (( ${#queue[@]} > 0 )); do
+            cur="${queue[0]}"
+            queue=("${queue[@]:1}")
+            while read -r dll; do
+              [[ -z "$dll" ]] && continue
+              key="${dll,,}"
+              [[ -n "${seen[$key]:-}" ]] && continue
+              seen[$key]=1
+              if [[ -f "$BIN/$dll" ]]; then
+                cp "$BIN/$dll" "$OUT/$dll"
+                queue+=("$OUT/$dll")
+              fi
+            done < <(objdump -p "$cur" 2>/dev/null | awk '/DLL Name:/{print $3}')
           done
           echo "Bundled $(ls -1 "$OUT"/*.dll 2>/dev/null | wc -l) DLLs"
           mkdir -p "$OUT/share/glib-2.0/schemas" "$OUT/lib"
@@ -109,6 +112,7 @@ jobs:
 
   build-windows-arm64:
     runs-on: windows-11-arm
+    timeout-minutes: 25
     defaults:
       run:
         shell: msys2 {0}
@@ -147,25 +151,27 @@ jobs:
           cp target/aarch64-pc-windows-gnullvm/release/spindeck.exe "$OUT/"
           cp assets/spindeck-darkmode.ico assets/spindeck-lightmode.ico "$OUT/"
           cp packaging/install-spindeck.ps1 "$OUT/"
-          # Recursively bundle all required MSYS2 CLANGARM64 runtime DLLs
-          copy_deps() {
-            local file="$1"
-            ldd "$file" 2>/dev/null | awk '/=> \//{print $3}' | while read -r dep; do
-              case "$dep" in
-                "$MINGW_PREFIX"/*)
-                  local base
-                  base="$(basename "$dep")"
-                  if [[ ! -f "$OUT/$base" && -f "$dep" ]]; then
-                    cp "$dep" "$OUT/$base"
-                    copy_deps "$OUT/$base"
-                  fi
-                  ;;
-              esac
-            done
-          }
-          copy_deps "$OUT/spindeck.exe"
-          find "$MINGW_PREFIX/lib/gdk-pixbuf-2.0" -name '*.dll' 2>/dev/null | while read -r mod; do
-            copy_deps "$mod"
+          # Fast non-recursive BFS DLL bundler using static PE import tables (never hangs)
+          BIN="$MINGW_PREFIX/bin"
+          OBJDUMP="$(command -v llvm-objdump || command -v objdump)"
+          declare -A seen
+          queue=("$OUT/spindeck.exe")
+          while IFS= read -r -d '' mod; do
+            queue+=("$mod")
+          done < <(find "$MINGW_PREFIX/lib/gdk-pixbuf-2.0" -name '*.dll' -print0 2>/dev/null)
+          while (( ${#queue[@]} > 0 )); do
+            cur="${queue[0]}"
+            queue=("${queue[@]:1}")
+            while read -r dll; do
+              [[ -z "$dll" ]] && continue
+              key="${dll,,}"
+              [[ -n "${seen[$key]:-}" ]] && continue
+              seen[$key]=1
+              if [[ -f "$BIN/$dll" ]]; then
+                cp "$BIN/$dll" "$OUT/$dll"
+                queue+=("$OUT/$dll")
+              fi
+            done < <("$OBJDUMP" -p "$cur" 2>/dev/null | awk '/DLL Name:/{print $3}')
           done
           echo "Bundled $(ls -1 "$OUT"/*.dll 2>/dev/null | wc -l) DLLs"
           mkdir -p "$OUT/share/glib-2.0/schemas" "$OUT/lib"
