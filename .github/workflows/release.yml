@@ -102,11 +102,10 @@ jobs:
           mkdir -p "$OUT/share/glib-2.0/schemas" "$OUT/lib"
           cp -r "$MINGW_PREFIX/share/glib-2.0/schemas/"* "$OUT/share/glib-2.0/schemas/"
           cp -r "$MINGW_PREFIX/lib/gdk-pixbuf-2.0" "$OUT/lib/"
-          powershell -Command "Compress-Archive -Path dist/spindeck-win-x64/* -DestinationPath dist/spindeck-windows-x86_64.zip -Force"
       - uses: actions/upload-artifact@v4
         with:
           name: spindeck-windows-x64
-          path: dist/spindeck-windows-x86_64.zip
+          path: dist/spindeck-win-x64/
 
   build-windows-arm64:
     runs-on: windows-11-arm
@@ -172,8 +171,7 @@ jobs:
           mkdir -p "$OUT/share/glib-2.0/schemas" "$OUT/lib"
           cp -r "$MINGW_PREFIX/share/glib-2.0/schemas/"* "$OUT/share/glib-2.0/schemas/"
           cp -r "$MINGW_PREFIX/lib/gdk-pixbuf-2.0" "$OUT/lib/"
-          powershell -Command "Compress-Archive -Path dist/spindeck-win-arm64/* -DestinationPath dist/spindeck-windows-arm64.zip -Force"
       - uses: actions/upload-artifact@v4
         with:
           name: spindeck-windows-arm64
-          path: dist/spindeck-windows-arm64.zip
+          path: dist/spindeck-win-arm64/
