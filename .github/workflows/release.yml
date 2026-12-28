@@ -67,7 +67,9 @@ jobs:
           targets: x86_64-pc-windows-gnu
       - name: Build Windows x64
         run: |
-          export PATH="$PATH:$(cygpath -u "${CARGO_HOME:-$USERPROFILE/.cargo}")/bin"
+          export PATH="$MINGW_PREFIX/bin:$PATH:$(cygpath -u "${CARGO_HOME:-$USERPROFILE/.cargo}")/bin"
+          export PKG_CONFIG_ALLOW_CROSS=1
+          export PKG_CONFIG_PATH="$(cygpath -m "$MINGW_PREFIX/lib/pkgconfig"):$(cygpath -m "$MINGW_PREFIX/share/pkgconfig")"
           cargo build --release --target x86_64-pc-windows-gnu
       - name: Package Windows x64 zip
         run: |
@@ -110,7 +112,9 @@ jobs:
           targets: aarch64-pc-windows-gnullvm
       - name: Build Windows ARM64
         run: |
-          export PATH="$PATH:$(cygpath -u "${CARGO_HOME:-$USERPROFILE/.cargo}")/bin"
+          export PATH="$MINGW_PREFIX/bin:$PATH:$(cygpath -u "${CARGO_HOME:-$USERPROFILE/.cargo}")/bin"
+          export PKG_CONFIG_ALLOW_CROSS=1
+          export PKG_CONFIG_PATH="$(cygpath -m "$MINGW_PREFIX/lib/pkgconfig"):$(cygpath -m "$MINGW_PREFIX/share/pkgconfig")"
           cargo build --release --target aarch64-pc-windows-gnullvm
       - name: Package Windows ARM64 zip
         run: |
