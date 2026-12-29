@@ -194,6 +194,8 @@ struct UiRefs {
     #[cfg(windows)]
     osd_window: gtk4::Window,
     #[cfg(windows)]
+    osd_hit_box: GtkBox,
+    #[cfg(windows)]
     video_toast_revealer: Revealer,
     #[cfg(windows)]
     video_toast_label: Label,
@@ -733,7 +735,7 @@ pub fn build_app(
         let ow = gtk4::Window::builder()
             .transient_for(&window)
             .decorated(false)
-            .resizable(false)
+            .resizable(true)
             .title("SpinDeck OSD")
             .build();
         ow.add_css_class("osd-overlay-window");
@@ -1425,6 +1427,8 @@ pub fn build_app(
         #[cfg(windows)]
         osd_window: osd_window.clone(),
         #[cfg(windows)]
+        osd_hit_box: osd_hit_box.clone(),
+        #[cfg(windows)]
         video_toast_revealer: video_toast_revealer.clone(),
         #[cfg(windows)]
         video_toast_label: video_toast_label.clone(),
@@ -1727,6 +1731,11 @@ pub fn build_app(
         let u = ui.clone();
         osd_window.connect_realize(move |_| {
             sync_win_video_layers(&u);
+        });
+        let u_tick = ui.clone();
+        osd_window.add_tick_callback(move |_, _| {
+            sync_win_video_layers(&u_tick);
+            glib::ControlFlow::Continue
         });
     }
     #[cfg(windows)]
@@ -5373,6 +5382,30 @@ fn attach_video_pointer_controllers(target: &gtk4::Widget, ui: &UiRefs) {
 }
 
 #[cfg(windows)]
+fn widget_osd_rect(
+    widget: &impl IsA<gtk4::Widget>,
+    osd_win: &gtk4::Window,
+    scale: i32,
+    radius: i32,
+) -> Option<crate::win_video::OsdRect> {
+    let bounds = widget.compute_bounds(osd_win)?;
+    let x1 = (bounds.x() * scale as f32).floor() as i32;
+    let y1 = (bounds.y() * scale as f32).floor() as i32;
+    let x2 = ((bounds.x() + bounds.width()) * scale as f32).ceil() as i32;
+    let y2 = ((bounds.y() + bounds.height()) * scale as f32).ceil() as i32;
+    if x2 - x1 < 4 || y2 - y1 < 4 {
+        return None;
+    }
+    Some(crate::win_video::OsdRect {
+        x1,
+        y1,
+        x2,
+        y2,
+        radius,
+    })
+}
+
+#[cfg(windows)]
 fn sync_win_video_layers(ui: &UiRefs) {
     let (in_video, is_audio_item) = {
         let st = ui.state.borrow();
@@ -5385,23 +5418,69 @@ fn sync_win_video_layers(ui: &UiRefs) {
     };
     let show_d3d11 = in_video && !is_audio_item;
 
-    let any_interactive_osd = in_video
-        && (ui.video_top_rev.reveals_child()
-            || ui.video_bot_rev.reveals_child()
-            || ui.tracks_rev.reveals_child()
-            || ui.remote_rev.reveals_child());
-    let toast_only = in_video && !any_interactive_osd && ui.video_toast_revealer.reveals_child();
+    let top_on = in_video && ui.video_top_rev.reveals_child();
+    let bot_on = in_video && ui.video_bot_rev.reveals_child();
+    let tracks_on = in_video && ui.tracks_rev.reveals_child();
+    let remote_on = in_video && ui.remote_rev.reveals_child();
+    let toast_on = in_video && ui.video_toast_revealer.reveals_child();
+
+    let any_interactive_osd = top_on || bot_on || tracks_on || remote_on;
+    let toast_only = !any_interactive_osd && toast_on;
     let want_osd = any_interactive_osd || toast_only;
 
-    if want_osd && !ui.osd_window.is_visible() {
-        ui.osd_window.set_visible(true);
+    if want_osd {
+        let mw = ui.window.width();
+        let mh = ui.window.height();
+        if mw > 0 && mh > 0 {
+            let (cur_w, cur_h) = ui.osd_hit_box.size_request();
+            if cur_w != mw || cur_h != mh {
+                ui.osd_hit_box.set_size_request(mw, mh);
+                ui.osd_window.set_default_size(mw, mh);
+            }
+        }
+        if !ui.osd_window.is_visible() {
+            ui.osd_window.set_visible(true);
+        }
     }
+
     let osd_hwnd = crate::win_video::hwnd_from_native(&ui.osd_window).unwrap_or(0);
+    let mut rects = Vec::new();
+    if want_osd && osd_hwnd != 0 {
+        let dpi = ui.osd_window.scale_factor().max(1);
+        let ui_sc = ui.ui_scale.get();
+        let drawer_rad = spx(26, ui_sc) * dpi;
+        if top_on {
+            if let Some(r) = widget_osd_rect(&ui.video_top_rev, &ui.osd_window, dpi, 0) {
+                rects.push(r);
+            }
+        }
+        if bot_on {
+            if let Some(r) = widget_osd_rect(&ui.video_bot_rev, &ui.osd_window, dpi, 0) {
+                rects.push(r);
+            }
+        }
+        if tracks_on {
+            if let Some(r) = widget_osd_rect(&ui.tracks_rev, &ui.osd_window, dpi, drawer_rad) {
+                rects.push(r);
+            }
+        }
+        if remote_on {
+            if let Some(r) = widget_osd_rect(&ui.remote_rev, &ui.osd_window, dpi, drawer_rad) {
+                rects.push(r);
+            }
+        }
+        if toast_on {
+            if let Some(mut r) = widget_osd_rect(&ui.video_toast_revealer, &ui.osd_window, dpi, 0) {
+                r.radius = (r.y2 - r.y1) / 2;
+                rects.push(r);
+            }
+        }
+    }
 
     if let Ok(mut host_opt) = ui.win_video_host.try_borrow_mut() {
         if let Some(ref mut host) = *host_opt {
             host.sync_video(show_d3d11);
-            host.sync_osd(osd_hwnd, want_osd, toast_only);
+            host.sync_osd(osd_hwnd, want_osd, toast_only, &rects);
         }
     }
 

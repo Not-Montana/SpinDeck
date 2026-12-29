@@ -23,6 +23,7 @@ const SWP_NOMOVE: u32 = 0x0002;
 const SWP_NOSIZE: u32 = 0x0001;
 
 const BLACK_BRUSH: i32 = 4;
+const RGN_OR: i32 = 2;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -87,11 +88,16 @@ extern "system" {
     fn ShowWindow(hwnd: isize, n_cmd_show: i32) -> i32;
     fn GetWindowLongPtrW(hwnd: isize, n_index: i32) -> isize;
     fn SetWindowLongPtrW(hwnd: isize, n_index: i32, dw_new_long: isize) -> isize;
+    fn SetWindowRgn(hwnd: isize, hrgn: isize, b_redraw: i32) -> i32;
 }
 
 #[link(name = "gdi32")]
 extern "system" {
     fn GetStockObject(i: i32) -> isize;
+    fn CreateRectRgn(x1: i32, y1: i32, x2: i32, y2: i32) -> isize;
+    fn CreateRoundRectRgn(x1: i32, y1: i32, x2: i32, y2: i32, w: i32, h: i32) -> isize;
+    fn CombineRgn(hrgn_dst: isize, hrgn_src1: isize, hrgn_src2: isize, i_mode: i32) -> i32;
+    fn DeleteObject(ho: isize) -> i32;
 }
 
 #[link(name = "kernel32")]
@@ -176,6 +182,16 @@ pub struct HostBounds {
     pub h: i32,
 }
 
+/// Physical-pixel rectangle inside the OSD overlay window to keep visible via `SetWindowRgn`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OsdRect {
+    pub x1: i32,
+    pub y1: i32,
+    pub x2: i32,
+    pub y2: i32,
+    pub radius: i32,
+}
+
 /// Queries the screen-space client rectangle of `parent_hwnd` in physical pixels.
 pub fn client_screen_bounds(parent_hwnd: isize) -> Option<HostBounds> {
     if parent_hwnd == 0 {
@@ -206,7 +222,7 @@ pub struct WinVideoHost {
     pub parent_hwnd: isize,
     pub video_hwnd: isize,
     last_video_bounds: Option<(i32, i32, bool)>,
-    last_osd_bounds: Option<(HostBounds, bool, bool)>,
+    last_osd_state: Option<(HostBounds, bool, bool, Vec<OsdRect>)>,
 }
 
 impl WinVideoHost {
@@ -247,7 +263,7 @@ impl WinVideoHost {
                 parent_hwnd,
                 video_hwnd: child,
                 last_video_bounds: None,
-                last_osd_bounds: None,
+                last_osd_state: None,
             })
         }
     }
@@ -280,21 +296,33 @@ impl WinVideoHost {
         }
     }
 
-    /// Keeps the transparent owned GTK4 OSD window pixel-aligned over the D3D11 video HWND.
-    /// When `click_through` is true (e.g. only a toast is visible), sets `WS_EX_TRANSPARENT`
-    /// so mouse clicks pass directly through to the video/parent window.
-    pub fn sync_osd(&mut self, osd_hwnd: isize, visible: bool, click_through: bool) {
+    /// Keeps the owned GTK4 OSD window pixel-aligned over the D3D11 video HWND and clips
+    /// its Win32 region (`SetWindowRgn`) to ONLY the active OSD bars/drawers/toast so the
+    /// live D3D11 video in the middle is 100% uncovered and click-through.
+    pub fn sync_osd(
+        &mut self,
+        osd_hwnd: isize,
+        visible: bool,
+        click_through: bool,
+        rects: &[OsdRect],
+    ) {
         if osd_hwnd == 0 {
             return;
         }
         let Some(bounds) = client_screen_bounds(self.parent_hwnd) else {
             return;
         };
-        let key = (bounds, visible, click_through);
-        if self.last_osd_bounds == Some(key) {
-            return;
+        let rect_vec = rects.to_vec();
+        if let Some((ref prev_b, prev_v, prev_ct, ref prev_r)) = self.last_osd_state {
+            if *prev_b == bounds
+                && prev_v == visible
+                && prev_ct == click_through
+                && *prev_r == rect_vec
+            {
+                return;
+            }
         }
-        self.last_osd_bounds = Some(key);
+        self.last_osd_state = Some((bounds, visible, click_through, rect_vec));
         unsafe {
             let ex = GetWindowLongPtrW(osd_hwnd, GWL_EXSTYLE);
             let want_ex = if click_through {
@@ -324,6 +352,38 @@ impl WinVideoHost {
                     bounds.h,
                     SWP_NOACTIVATE | SWP_SHOWWINDOW,
                 );
+                let mut combined: isize = 0;
+                for r in rects {
+                    if r.x2 <= r.x1 || r.y2 <= r.y1 {
+                        continue;
+                    }
+                    let part = if r.radius > 0 {
+                        let d = (r.radius * 2).min(r.x2 - r.x1).min(r.y2 - r.y1);
+                        CreateRoundRectRgn(r.x1, r.y1, r.x2, r.y2, d, d)
+                    } else {
+                        CreateRectRgn(r.x1, r.y1, r.x2, r.y2)
+                    };
+                    if part == 0 {
+                        continue;
+                    }
+                    if combined == 0 {
+                        combined = part;
+                    } else {
+                        CombineRgn(combined, combined, part, RGN_OR);
+                        DeleteObject(part);
+                    }
+                }
+                if combined == 0 {
+                    // Empty region while GTK4 finishes initial layout -> zero black flash
+                    // while keeping the HWND mapped so GTK4's frame clock lays out widgets.
+                    combined = CreateRectRgn(0, 0, 0, 0);
+                }
+                if combined != 0 {
+                    // On success, Windows owns `combined`; only free it on failure.
+                    if SetWindowRgn(osd_hwnd, combined, 1) == 0 {
+                        DeleteObject(combined);
+                    }
+                }
             } else {
                 ShowWindow(osd_hwnd, SW_HIDE);
             }
