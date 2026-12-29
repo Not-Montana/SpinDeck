@@ -6,6 +6,7 @@ mod library;
 mod mpv;
 mod thumbnails;
 mod ui;
+mod updater;
 mod visualizer;
 
 use gtk4::prelude::*;

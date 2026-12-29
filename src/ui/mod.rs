@@ -1293,6 +1293,16 @@ pub fn build_app(
     let settings_folders_box = GtkBox::new(Orientation::Vertical, spx(12, initial_scale));
     settings_box.append(&settings_folders_box);
 
+    // GitHub Updates row
+    let update_btn = Button::with_label("Check for Updates");
+    update_btn.add_css_class("settings-btn");
+    update_btn.set_valign(Align::Center);
+    settings_box.append(&make_settings_row(
+        &format!("SpinDeck v{}", crate::updater::CURRENT_VERSION),
+        "Check github.com/Not-Montana/SpinDeck for newer releases.",
+        &update_btn,
+    ));
+
     let sys_heading = Label::new(Some("SYSTEM CAPABILITIES"));
     sys_heading.add_css_class("section-heading");
     sys_heading.set_halign(Align::Start);
@@ -2078,6 +2088,62 @@ pub fn build_app(
         });
     }
     apply_accent_theme(&ui.window, &ui.state.borrow().config.accent_theme);
+    {
+        let u = ui.clone();
+        let pending_url: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+        update_btn.connect_clicked(move |btn| {
+            if let Some(url) = pending_url.borrow().clone() {
+                crate::updater::open_url(&url);
+                show_toast(&u, "Opened update download in browser");
+                return;
+            }
+            btn.set_sensitive(false);
+            btn.set_label("Checking…");
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(crate::updater::check_for_updates());
+            });
+            let u_cb = u.clone();
+            let b_cb = btn.clone();
+            let url_cb = pending_url.clone();
+            glib::timeout_add_local(Duration::from_millis(120), move || match rx.try_recv() {
+                Ok(crate::updater::UpdateCheck::UpToDate { current }) => {
+                    b_cb.set_label("Up to Date");
+                    b_cb.set_sensitive(true);
+                    show_toast(&u_cb, &format!("SpinDeck v{current} is up to date"));
+                    glib::ControlFlow::Break
+                }
+                Ok(crate::updater::UpdateCheck::Available {
+                    latest,
+                    page_url,
+                    asset_url,
+                    asset_name,
+                }) => {
+                    let target_url = asset_url.unwrap_or(page_url);
+                    *url_cb.borrow_mut() = Some(target_url);
+                    b_cb.set_label(&format!("Download {latest}"));
+                    b_cb.set_sensitive(true);
+                    let note = asset_name
+                        .map(|n| format!("Update {latest} available ({n}) — click to download"))
+                        .unwrap_or_else(|| format!("Update {latest} available — click to open"));
+                    show_toast(&u_cb, &note);
+                    glib::ControlFlow::Break
+                }
+                Ok(crate::updater::UpdateCheck::Error(err)) => {
+                    b_cb.set_label("Check for Updates");
+                    b_cb.set_sensitive(true);
+                    show_toast(&u_cb, &err);
+                    glib::ControlFlow::Break
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    b_cb.set_label("Check for Updates");
+                    b_cb.set_sensitive(true);
+                    glib::ControlFlow::Break
+                }
+            });
+        });
+    }
 
     // ---- 10-Foot Remote / Keyboard Controller ----
     {
