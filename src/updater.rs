@@ -1,4 +1,6 @@
 use serde::Deserialize;
+use std::fs;
+use std::path::PathBuf;
 use std::process::Command;
 
 const REPO: &str = "Not-Montana/SpinDeck";
@@ -118,7 +120,127 @@ pub fn check_for_updates() -> UpdateCheck {
     }
 }
 
-/// Opens the update URL in the system default browser (cross-platform).
+/// Downloads the release archive and replaces the running SpinDeck installation.
+/// Returns `Ok(exe_to_relaunch)` when ready to restart.
+pub fn download_and_install(asset_url: &str, asset_name: &str) -> Result<PathBuf, String> {
+    let current_exe =
+        std::env::current_exe().map_err(|e| format!("Could not locate current binary: {e}"))?;
+    let tmp_dir = std::env::temp_dir().join(format!("spindeck-update-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp_dir);
+    fs::create_dir_all(&tmp_dir).map_err(|e| format!("Could not create temp dir: {e}"))?;
+
+    let archive = tmp_dir.join(asset_name);
+    let dl = Command::new("curl")
+        .args(["-fsSL", "-L", "--max-time", "120", "-o"])
+        .arg(&archive)
+        .arg(asset_url)
+        .output()
+        .map_err(|e| format!("Download failed: {e}"))?;
+    if !dl.status.success() {
+        return Err("Failed to download update archive".to_string());
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let ext = Command::new("tar")
+            .args(["-xzf"])
+            .arg(&archive)
+            .arg("-C")
+            .arg(&tmp_dir)
+            .output()
+            .map_err(|e| format!("Extract failed: {e}"))?;
+        if !ext.status.success() {
+            return Err("Failed to extract Linux update archive".to_string());
+        }
+        let new_bin = tmp_dir.join("spindeck-bundle").join("spindeck");
+        if !new_bin.exists() {
+            return Err("Update archive did not contain spindeck binary".to_string());
+        }
+        let backup = current_exe.with_extension("old");
+        let _ = fs::remove_file(&backup);
+        if fs::rename(&current_exe, &backup).is_ok() {
+            if let Err(e) = fs::copy(&new_bin, &current_exe) {
+                let _ = fs::rename(&backup, &current_exe);
+                return Err(format!("Could not install updated binary: {e}"));
+            }
+        } else {
+            fs::copy(&new_bin, &current_exe)
+                .map_err(|e| format!("Could not replace binary: {e}"))?;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&current_exe, fs::Permissions::from_mode(0o755));
+        }
+        let _ = fs::remove_file(&backup);
+        let _ = fs::remove_dir_all(&tmp_dir);
+        return Ok(current_exe);
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let extract_dir = tmp_dir.join("extracted");
+        fs::create_dir_all(&extract_dir)
+            .map_err(|e| format!("Could not create extract dir: {e}"))?;
+        let ps_extract = format!(
+            "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+            archive.to_string_lossy().replace('\'', "''"),
+            extract_dir.to_string_lossy().replace('\'', "''")
+        );
+        let ext = Command::new("powershell")
+            .args(["-NoProfile", "-Command", &ps_extract])
+            .output()
+            .map_err(|e| format!("Extract failed: {e}"))?;
+        if !ext.status.success() {
+            return Err("Failed to extract Windows update zip".to_string());
+        }
+        let install_dir = current_exe
+            .parent()
+            .ok_or_else(|| "Could not determine install directory".to_string())?;
+        let script = tmp_dir.join("apply-update.ps1");
+        let pid = std::process::id();
+        let ps_apply = format!(
+            "while (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 250 }}\n\
+             Copy-Item -Path '{src}\\*' -Destination '{dst}' -Recurse -Force\n\
+             Start-Process -FilePath '{exe}'\n\
+             Remove-Item -Path '{tmp}' -Recurse -Force -ErrorAction SilentlyContinue\n",
+            pid = pid,
+            src = extract_dir.to_string_lossy().replace('\'', "''"),
+            dst = install_dir.to_string_lossy().replace('\'', "''"),
+            exe = current_exe.to_string_lossy().replace('\'', "''"),
+            tmp = tmp_dir.to_string_lossy().replace('\'', "''"),
+        );
+        fs::write(&script, ps_apply)
+            .map_err(|e| format!("Could not write updater script: {e}"))?;
+        Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-WindowStyle",
+                "Hidden",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+            ])
+            .arg(&script)
+            .spawn()
+            .map_err(|e| format!("Could not launch updater script: {e}"))?;
+        return Ok(current_exe);
+    }
+
+    #[allow(unreachable_code)]
+    Err("Unsupported platform for self-update".to_string())
+}
+
+/// Relaunches SpinDeck after an in-place Linux update and closes the old process.
+pub fn relaunch_now(exe: &PathBuf) {
+    #[cfg(target_os = "linux")]
+    let _ = Command::new(exe).spawn();
+    #[cfg(not(target_os = "linux"))]
+    let _ = exe;
+    std::process::exit(0);
+}
+
+/// Opens the update URL in the system default browser (fallback).
 pub fn open_url(url: &str) {
     #[cfg(target_os = "linux")]
     let _ = Command::new("xdg-open").arg(url).spawn();

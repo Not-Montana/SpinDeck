@@ -2090,13 +2090,7 @@ pub fn build_app(
     apply_accent_theme(&ui.window, &ui.state.borrow().config.accent_theme);
     {
         let u = ui.clone();
-        let pending_url: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
         update_btn.connect_clicked(move |btn| {
-            if let Some(url) = pending_url.borrow().clone() {
-                crate::updater::open_url(&url);
-                show_toast(&u, "Opened update download in browser");
-                return;
-            }
             btn.set_sensitive(false);
             btn.set_label("Checking…");
             let (tx, rx) = std::sync::mpsc::channel();
@@ -2105,7 +2099,6 @@ pub fn build_app(
             });
             let u_cb = u.clone();
             let b_cb = btn.clone();
-            let url_cb = pending_url.clone();
             glib::timeout_add_local(Duration::from_millis(120), move || match rx.try_recv() {
                 Ok(crate::updater::UpdateCheck::UpToDate { current }) => {
                     b_cb.set_label("Up to Date");
@@ -2119,14 +2112,9 @@ pub fn build_app(
                     asset_url,
                     asset_name,
                 }) => {
-                    let target_url = asset_url.unwrap_or(page_url);
-                    *url_cb.borrow_mut() = Some(target_url);
-                    b_cb.set_label(&format!("Download {latest}"));
+                    b_cb.set_label(&format!("Update to {latest}"));
                     b_cb.set_sensitive(true);
-                    let note = asset_name
-                        .map(|n| format!("Update {latest} available ({n}) — click to download"))
-                        .unwrap_or_else(|| format!("Update {latest} available — click to open"));
-                    show_toast(&u_cb, &note);
+                    show_update_prompt(&u_cb, latest, asset_url, asset_name, page_url);
                     glib::ControlFlow::Break
                 }
                 Ok(crate::updater::UpdateCheck::Error(err)) => {
@@ -2225,6 +2213,33 @@ pub fn build_app(
         window.fullscreen();
     }
     window.present();
+
+    // Auto-check GitHub Releases silently 1.5s after launch (skipped for --snapshot)
+    if snapshot.is_none() {
+        let u_upd = ui.clone();
+        glib::timeout_add_local_once(Duration::from_millis(1500), move || {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(crate::updater::check_for_updates());
+            });
+            let u_cb = u_upd.clone();
+            glib::timeout_add_local(Duration::from_millis(150), move || match rx.try_recv() {
+                Ok(crate::updater::UpdateCheck::Available {
+                    latest,
+                    page_url,
+                    asset_url,
+                    asset_name,
+                }) => {
+                    show_update_prompt(&u_cb, latest, asset_url, asset_name, page_url);
+                    glib::ControlFlow::Break
+                }
+                Ok(_) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    glib::ControlFlow::Break
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+            });
+        });
+    }
     if let Some(req) = snapshot {
         let page = req.page.strip_suffix("-fs").unwrap_or(&req.page);
         match page.to_ascii_lowercase().as_str() {
@@ -4851,6 +4866,129 @@ fn handle_gamepad_action(ui: &UiRefs, ev: GamepadEvent) {
         GamepadEvent::TriggerRight => adjust_volume(ui, 5.0),
         _ => {}
     }
+}
+
+fn show_update_prompt(
+    ui: &UiRefs,
+    latest: String,
+    asset_url: Option<String>,
+    asset_name: Option<String>,
+    page_url: String,
+) {
+    let scale = ui.ui_scale.get();
+    let dialog = gtk4::Window::builder()
+        .transient_for(&ui.window)
+        .modal(true)
+        .decorated(false)
+        .resizable(false)
+        .title(&format!("Update Available: {latest}"))
+        .build();
+    dialog.add_css_class("exit-dialog");
+
+    let card = GtkBox::new(Orientation::Vertical, spx(16, scale));
+    card.add_css_class("remote-drawer");
+    card.set_margin_top(spx(6, scale));
+    card.set_margin_bottom(spx(6, scale));
+    card.set_margin_start(spx(6, scale));
+    card.set_margin_end(spx(6, scale));
+
+    let title = Label::new(Some(&format!("Update Available: {latest}")));
+    title.add_css_class("video-title-osd");
+    title.set_halign(Align::Center);
+    card.append(&title);
+
+    let sub = Label::new(Some(&format!(
+        "You have v{}. Install {latest} and restart now?",
+        crate::updater::CURRENT_VERSION
+    )));
+    sub.add_css_class("hero-subtitle");
+    sub.set_halign(Align::Center);
+    card.append(&sub);
+
+    let btns = GtkBox::new(Orientation::Horizontal, spx(14, scale));
+    btns.set_halign(Align::Center);
+    btns.set_margin_top(spx(8, scale));
+
+    let later_btn = Button::with_label("Later");
+    later_btn.add_css_class("tv-btn");
+    let install_btn = Button::with_label(if asset_url.is_some() {
+        "Install Update"
+    } else {
+        "Open Release"
+    });
+    install_btn.add_css_class("tv-btn");
+    install_btn.add_css_class("tv-btn-primary");
+    btns.append(&later_btn);
+    btns.append(&install_btn);
+    card.append(&btns);
+
+    dialog.set_child(Some(&card));
+
+    {
+        let d = dialog.clone();
+        later_btn.connect_clicked(move |_| d.close());
+    }
+    {
+        let d = dialog.clone();
+        let u = ui.clone();
+        let l_btn = later_btn.clone();
+        install_btn.connect_clicked(move |btn| {
+            let (Some(url), Some(name)) = (asset_url.clone(), asset_name.clone()) else {
+                crate::updater::open_url(&page_url);
+                d.close();
+                return;
+            };
+            btn.set_sensitive(false);
+            l_btn.set_sensitive(false);
+            btn.set_label("Downloading…");
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(crate::updater::download_and_install(&url, &name));
+            });
+            let d_cb = d.clone();
+            let u_cb = u.clone();
+            let b_cb = btn.clone();
+            let l_cb = l_btn.clone();
+            glib::timeout_add_local(Duration::from_millis(120), move || match rx.try_recv() {
+                Ok(Ok(exe)) => {
+                    b_cb.set_label("Restarting…");
+                    crate::updater::relaunch_now(&exe);
+                    glib::ControlFlow::Break
+                }
+                Ok(Err(err)) => {
+                    b_cb.set_sensitive(true);
+                    l_cb.set_sensitive(true);
+                    b_cb.set_label("Install Update");
+                    d_cb.close();
+                    show_toast(&u_cb, &format!("Update failed: {err}"));
+                    glib::ControlFlow::Break
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    b_cb.set_sensitive(true);
+                    l_cb.set_sensitive(true);
+                    d_cb.close();
+                    glib::ControlFlow::Break
+                }
+            });
+        });
+    }
+    {
+        let d = dialog.clone();
+        let keys = EventControllerKey::new();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key == Key::Escape {
+                d.close();
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        });
+        dialog.add_controller(keys);
+    }
+
+    dialog.present();
+    install_btn.grab_focus();
 }
 
 fn show_exit_prompt(ui: &UiRefs) {
