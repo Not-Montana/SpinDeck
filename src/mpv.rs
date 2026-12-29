@@ -536,6 +536,13 @@ impl MpvPlayer {
             player.set_option_str("cache", "yes");
             player.set_option_str("demuxer-max-bytes", "150MiB");
             player.set_option_str("hwdec-codecs", "all");
+            #[cfg(windows)]
+            {
+                // On Windows (especially ARM64 Snapdragon X Elite Adreno), D3D11VA is the
+                // native hardware decoder; fast profile avoids heavy OpenGL-over-D3D12 shaders.
+                player.set_option_str("profile", "fast");
+                player.set_option_str("vd-lavc-threads", "0");
+            }
             player.apply_config(config);
 
             let err = mpv_initialize(handle);
@@ -552,7 +559,15 @@ impl MpvPlayer {
     }
 
     pub fn apply_config(&self, config: &AppConfig) {
-        self.set_property_str("hwdec", &config.hwdec);
+        #[cfg(windows)]
+        let hwdec = if config.hwdec == "auto-safe" {
+            "d3d11va-copy"
+        } else {
+            config.hwdec.as_str()
+        };
+        #[cfg(not(windows))]
+        let hwdec = config.hwdec.as_str();
+        self.set_property_str("hwdec", hwdec);
         self.set_property_str("dvd-region", &config.dvd_region);
         self.set_property_str("bluray-region", &config.bluray_region);
         self.set_property_str(

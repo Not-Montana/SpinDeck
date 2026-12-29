@@ -84,6 +84,7 @@ impl SpinningDisc {
         let s_tick = spinning.clone();
         let sp_tick = spectrum.clone();
         let src_tick = spectrum_source.clone();
+        let idle_frame = Cell::new(0u8);
         area.add_tick_callback(move |widget, _| {
             if !widget.is_mapped() {
                 return gtk4::glib::ControlFlow::Continue;
@@ -95,8 +96,13 @@ impl SpinningDisc {
                 a_tick.set((a_tick.get() + 0.018) % (2.0 * PI));
                 widget.queue_draw();
             } else {
-                a_tick.set((a_tick.get() + 0.0024) % (2.0 * PI));
-                widget.queue_draw();
+                // Idle disc turns slowly; skip frames to cut CPU/GPU load on laptops
+                let f = idle_frame.get().wrapping_add(1);
+                idle_frame.set(f);
+                if f % 4 == 0 {
+                    a_tick.set((a_tick.get() + 0.0096) % (2.0 * PI));
+                    widget.queue_draw();
+                }
             }
             gtk4::glib::ControlFlow::Continue
         });
