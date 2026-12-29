@@ -16,7 +16,7 @@ window.spindeck-window {
         radial-gradient(ellipse 80% 45% at 50% 0%, rgba(26, 48, 108, 0.34) 0%, rgba(6, 10, 24, 0.0) 64%),
         linear-gradient(155deg, #090f24 0%, #060b1a 48%, #040712 100%);
     color: #f4f7ff;
-    font-family: "Inter", "Cantarell", "Noto Sans", sans-serif;
+    font-family: "Inter", "Cantarell", "Noto Sans", "Segoe UI", "Segoe UI Symbol", "Segoe UI Emoji", sans-serif;
 }
 
 window.exit-dialog,
@@ -26,6 +26,8 @@ window.osd-overlay-window {
     background-image: none;
     box-shadow: none;
     border: none;
+    color: #f4f7ff;
+    font-family: "Inter", "Cantarell", "Noto Sans", "Segoe UI", "Segoe UI Symbol", "Segoe UI Emoji", sans-serif;
 }
 
 .video-backdrop {
