@@ -1,6 +1,6 @@
 use crate::disc::DiscKind;
 use crate::visualizer::{SpectrumSnapshot, NUM_BANDS};
-use gtk4::cairo::{Context, LinearGradient, RadialGradient};
+use gtk4::cairo::{Context, Format, ImageSurface, LinearGradient, RadialGradient};
 use gtk4::prelude::*;
 use gtk4::DrawingArea;
 use std::cell::{Cell, RefCell};
@@ -51,6 +51,13 @@ pub struct SpinningDisc {
     spectrum_source: Rc<RefCell<Option<Rc<crate::visualizer::AudioVisualizer>>>>,
 }
 
+struct DiscSpriteCache {
+    size: i32,
+    scale: i32,
+    theme: DiscVisualTheme,
+    surface: ImageSurface,
+}
+
 impl SpinningDisc {
     pub fn new(size: i32) -> Self {
         let area = DrawingArea::new();
@@ -65,18 +72,22 @@ impl SpinningDisc {
         let spectrum = Rc::new(RefCell::new(SpectrumSnapshot::default()));
         let spectrum_source: Rc<RefCell<Option<Rc<crate::visualizer::AudioVisualizer>>>> =
             Rc::new(RefCell::new(None));
+        let sprite_cache: Rc<RefCell<Option<DiscSpriteCache>>> = Rc::new(RefCell::new(None));
 
         let a_draw = angle.clone();
         let t_draw = theme.clone();
         let sp_draw = spectrum.clone();
-        area.set_draw_func(move |_w, cr, width, height| {
+        let cache_draw = sprite_cache.clone();
+        area.set_draw_func(move |w, cr, width, height| {
             draw_disc(
                 cr,
                 width as f64,
                 height as f64,
+                w.scale_factor().max(1),
                 a_draw.get(),
                 t_draw.get(),
                 &sp_draw.borrow(),
+                &mut cache_draw.borrow_mut(),
             );
         });
 
@@ -232,71 +243,19 @@ fn draw_card_art(cr: &Context, w: f64, h: f64, theme: DiscVisualTheme, seed: u64
     let _ = cr.paint();
 }
 
-fn draw_disc(
-    cr: &Context,
-    w: f64,
-    h: f64,
-    angle: f64,
-    theme: DiscVisualTheme,
-    spectrum: &SpectrumSnapshot,
-) {
-    let cx = w * 0.5;
-    let cy = h * 0.5;
-    let r = w.min(h) * 0.36;
-    if r <= 8.0 {
-        return;
-    }
-
+/// Pre-renders the expensive rotating disc body (rainbow diffraction wedges,
+/// specular beams, 20+ concentric tracks, frosted hub, stamp text) once per
+/// `(size, theme)` into an offscreen ARGB32 ImageSurface so animation frames
+/// only do a single fast rotated blit + FFT spectrum bars.
+fn build_disc_sprite(sprite_sz: i32, scale: i32, theme: DiscVisualTheme) -> Option<ImageSurface> {
+    let px_sz = (sprite_sz.saturating_mul(scale)).max(32);
+    let surface = ImageSurface::create(Format::ARgb32, px_sz, px_sz).ok()?;
+    let cr = Context::new(&surface).ok()?;
+    cr.scale(scale as f64, scale as f64);
+    let cx = sprite_sz as f64 * 0.5;
+    let cy = sprite_sz as f64 * 0.5;
+    let r = sprite_sz as f64 * 0.48;
     let (c1, c2, c3, stamp) = theme.palette();
-    let bass = spectrum.bass as f64;
-
-    // Luminous Midnight Console atmospheric halo (reacts smoothly to real bass energy)
-    let halo_r = r * (1.26 + bass * 0.22);
-    let halo = RadialGradient::new(cx, cy, r * 0.48, cx, cy, halo_r);
-    halo.add_color_stop_rgba(0.0, c1.0, c1.1, c1.2, (0.42 + bass * 0.34).min(0.85));
-    halo.add_color_stop_rgba(0.45, c2.0, c2.1, c2.2, (0.20 + bass * 0.20).min(0.55));
-    halo.add_color_stop_rgba(0.75, c3.0, c3.1, c3.2, 0.08 + bass * 0.08);
-    halo.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.0);
-    let _ = cr.set_source(&halo);
-    cr.arc(cx, cy, halo_r, 0.0, 2.0 * PI);
-    let _ = cr.fill();
-
-    // Real FFT radial spectrum bars around the spinning disc
-    let has_energy = spectrum.bands.iter().any(|&v| v > 0.01);
-    if has_energy {
-        let base_r = r * 1.07;
-        let max_len = r * 0.30;
-        cr.set_line_width((r * 0.026).max(2.6));
-        cr.set_line_cap(gtk4::cairo::LineCap::Round);
-        for i in 0..NUM_BANDS {
-            let amp = spectrum.bands[i] as f64;
-            if amp <= 0.01 {
-                continue;
-            }
-            let theta = -PI * 0.5 + (i as f64 / NUM_BANDS as f64) * 2.0 * PI;
-            let len = (amp * max_len).max(2.0);
-            let x0 = cx + base_r * theta.cos();
-            let y0 = cy + base_r * theta.sin();
-            let x1 = cx + (base_r + len) * theta.cos();
-            let y1 = cy + (base_r + len) * theta.sin();
-            let mix = i as f64 / NUM_BANDS as f64;
-            let cr_r = c1.0 * (1.0 - mix) + c3.0 * mix;
-            let cr_g = c1.1 * (1.0 - mix) + c3.1 * mix;
-            let cr_b = c1.2 * (1.0 - mix) + c3.2 * mix;
-            cr.set_source_rgba(cr_r, cr_g, cr_b, 0.45 + amp * 0.52);
-            cr.move_to(x0, y0);
-            cr.line_to(x1, y1);
-            let _ = cr.stroke();
-        }
-    }
-
-    // Soft floating shadow
-    let shadow = RadialGradient::new(cx, cy + r * 0.09, r * 0.55, cx, cy + r * 0.09, r * 1.05);
-    shadow.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.48);
-    shadow.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.0);
-    let _ = cr.set_source(&shadow);
-    cr.arc(cx, cy + r * 0.09, r * 1.05, 0.0, 2.0 * PI);
-    let _ = cr.fill();
 
     let _ = cr.save();
     cr.set_fill_rule(gtk4::cairo::FillRule::EvenOdd);
@@ -306,7 +265,7 @@ fn draw_disc(
     cr.arc(cx, cy, r * 0.14, 0.0, 2.0 * PI);
     cr.clip();
 
-    // Brighter silver-iridescent optical disc base (like the Midnight Console mockup!)
+    // Brighter silver-iridescent optical disc base
     let base = RadialGradient::new(cx - r * 0.20, cy - r * 0.22, r * 0.08, cx, cy, r);
     base.add_color_stop_rgba(0.0, 0.86, 0.90, 0.96, 0.95);
     base.add_color_stop_rgba(0.28, 0.72, 0.78, 0.88, 0.95);
@@ -316,10 +275,10 @@ fn draw_disc(
     let _ = cr.set_source(&base);
     cr.paint().ok();
 
-    // Rotating prism rainbow diffraction wedges
     let _ = cr.save();
     cr.translate(cx, cy);
-    cr.rotate(angle);
+
+    // Prism rainbow diffraction wedges
     for i in 0..2 {
         let _ = cr.save();
         cr.rotate(i as f64 * PI);
@@ -413,4 +372,104 @@ fn draw_disc(
     cr.set_line_width((r * 0.012).max(1.0));
     cr.arc(cx, cy, r * 0.14, 0.0, 2.0 * PI);
     let _ = cr.stroke();
+
+    Some(surface)
+}
+
+fn draw_disc(
+    cr: &Context,
+    w: f64,
+    h: f64,
+    scale: i32,
+    angle: f64,
+    theme: DiscVisualTheme,
+    spectrum: &SpectrumSnapshot,
+    cache: &mut Option<DiscSpriteCache>,
+) {
+    let cx = w * 0.5;
+    let cy = h * 0.5;
+    let r = w.min(h) * 0.36;
+    if r <= 8.0 {
+        return;
+    }
+
+    let (c1, c2, c3, _stamp) = theme.palette();
+    let bass = spectrum.bass as f64;
+
+    // Luminous Midnight Console atmospheric halo (reacts smoothly to real bass energy)
+    let halo_r = r * (1.26 + bass * 0.22);
+    let halo = RadialGradient::new(cx, cy, r * 0.48, cx, cy, halo_r);
+    halo.add_color_stop_rgba(0.0, c1.0, c1.1, c1.2, (0.42 + bass * 0.34).min(0.85));
+    halo.add_color_stop_rgba(0.45, c2.0, c2.1, c2.2, (0.20 + bass * 0.20).min(0.55));
+    halo.add_color_stop_rgba(0.75, c3.0, c3.1, c3.2, 0.08 + bass * 0.08);
+    halo.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.0);
+    let _ = cr.set_source(&halo);
+    cr.arc(cx, cy, halo_r, 0.0, 2.0 * PI);
+    let _ = cr.fill();
+
+    // Real FFT radial spectrum bars around the spinning disc
+    let has_energy = spectrum.bands.iter().any(|&v| v > 0.01);
+    if has_energy {
+        let base_r = r * 1.07;
+        let max_len = r * 0.30;
+        cr.set_line_width((r * 0.026).max(2.6));
+        cr.set_line_cap(gtk4::cairo::LineCap::Round);
+        for i in 0..NUM_BANDS {
+            let amp = spectrum.bands[i] as f64;
+            if amp <= 0.01 {
+                continue;
+            }
+            let theta = -PI * 0.5 + (i as f64 / NUM_BANDS as f64) * 2.0 * PI;
+            let len = (amp * max_len).max(2.0);
+            let x0 = cx + base_r * theta.cos();
+            let y0 = cy + base_r * theta.sin();
+            let x1 = cx + (base_r + len) * theta.cos();
+            let y1 = cy + (base_r + len) * theta.sin();
+            let mix = i as f64 / NUM_BANDS as f64;
+            let cr_r = c1.0 * (1.0 - mix) + c3.0 * mix;
+            let cr_g = c1.1 * (1.0 - mix) + c3.1 * mix;
+            let cr_b = c1.2 * (1.0 - mix) + c3.2 * mix;
+            cr.set_source_rgba(cr_r, cr_g, cr_b, 0.45 + amp * 0.52);
+            cr.move_to(x0, y0);
+            cr.line_to(x1, y1);
+            let _ = cr.stroke();
+        }
+    }
+
+    // Soft floating shadow
+    let shadow = RadialGradient::new(cx, cy + r * 0.09, r * 0.55, cx, cy + r * 0.09, r * 1.05);
+    shadow.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.48);
+    shadow.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.0);
+    let _ = cr.set_source(&shadow);
+    cr.arc(cx, cy + r * 0.09, r * 1.05, 0.0, 2.0 * PI);
+    let _ = cr.fill();
+
+    // Ensure cached disc sprite matches current logical diameter, HiDPI scale & theme
+    let sprite_sz = ((r / 0.48).ceil() as i32).max(32);
+    let needs_rebuild = match cache {
+        Some(c) => c.size != sprite_sz || c.scale != scale || c.theme != theme,
+        None => true,
+    };
+    if needs_rebuild {
+        if let Some(surface) = build_disc_sprite(sprite_sz, scale, theme) {
+            *cache = Some(DiscSpriteCache {
+                size: sprite_sz,
+                scale,
+                theme,
+                surface,
+            });
+        }
+    }
+
+    if let Some(ref c) = *cache {
+        let inv = 1.0 / c.scale as f64;
+        let half_px = (c.size * c.scale) as f64 * 0.5;
+        let _ = cr.save();
+        cr.translate(cx, cy);
+        cr.rotate(angle);
+        cr.scale(inv, inv);
+        let _ = cr.set_source_surface(&c.surface, -half_px, -half_px);
+        let _ = cr.paint();
+        let _ = cr.restore();
+    }
 }

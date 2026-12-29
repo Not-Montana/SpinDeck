@@ -122,6 +122,7 @@ struct AppState {
     last_pointer_pos: Option<(f64, f64)>,
     osd_pinned: bool,
     last_chapter_count: i64,
+    last_track_count: i64,
     last_audio_count: usize,
     last_sub_count: usize,
     last_resume_save: Instant,
@@ -378,6 +379,7 @@ pub fn build_app(
         last_pointer_pos: None,
         osd_pinned: false,
         last_chapter_count: -1,
+        last_track_count: -1,
         last_audio_count: usize::MAX,
         last_sub_count: usize::MAX,
         last_resume_save: Instant::now(),
@@ -1205,7 +1207,7 @@ pub fn build_app(
     });
     settings_box.append(&make_settings_row(
         "Hardware Video Decoding",
-        "auto-copy works best with embedded OpenGL playback; use no for software decoding.",
+        "D3D11VA on Windows · auto-copy on Linux; choose no for software decoding.",
         &hw_dd,
     ));
 
@@ -1229,7 +1231,7 @@ pub fn build_app(
     viz_switch.set_valign(Align::Center);
     settings_box.append(&make_settings_row(
         "Real FFT Audio Visualizer",
-        "Reacts to live PipeWire/PulseAudio output around the spinning disc in Music.",
+        "Reacts to live system audio (PipeWire/PulseAudio on Linux · WASAPI loopback on Windows).",
         &viz_switch,
     ));
 
@@ -2954,6 +2956,7 @@ fn start_video_target(ui: &UiRefs, target: PlaybackTarget) {
         let mut st = ui.state.borrow_mut();
         st.current_target = Some(target.clone());
         st.last_chapter_count = -1;
+        st.last_track_count = -1;
         st.last_audio_count = usize::MAX;
         st.last_sub_count = usize::MAX;
         st.disc_menu_active = false;
@@ -3225,10 +3228,14 @@ fn play_audio_delta(ui: &UiRefs, delta: isize) {
 
 fn poll_player(ui: &UiRefs) {
     poll_thumbnails(ui);
-    let snap = {
+    let screen_now = ui.state.borrow().screen;
+    if !matches!(screen_now, ActiveScreen::Video | ActiveScreen::Audio) {
+        return;
+    }
+    let mut snap = {
         let p = ui.player.borrow();
         let Some(ref mpv) = *p else { return };
-        mpv.poll_snapshot()
+        mpv.poll_snapshot_opts(false)
     };
 
     let (screen, hide_after, last_activity, osd_pinned, prev_menu) = {
@@ -3307,20 +3314,31 @@ fn poll_player(ui: &UiRefs) {
         ui.video_pos_label.set_text(&format_time(snap.position));
         ui.syncing_seek.set(false);
 
-        // Rebuild chapter/track drawers only when list sizes change
+        // Fetch & rebuild chapter/track drawers ONLY when counts or selections change
         let needs_rebuild = {
             let mut st = ui.state.borrow_mut();
             let diff = st.last_chapter_count != snap.chapters
-                || st.last_audio_count != snap.audio_tracks.len()
-                || st.last_sub_count != snap.sub_tracks.len();
+                || st.last_track_count != snap.track_count
+                || st.last_audio_count == usize::MAX
+                || st.last_sub_count == usize::MAX;
             if diff {
                 st.last_chapter_count = snap.chapters;
-                st.last_audio_count = snap.audio_tracks.len();
-                st.last_sub_count = snap.sub_tracks.len();
+                st.last_track_count = snap.track_count;
             }
             diff
         };
         if needs_rebuild {
+            if let Some(ref mpv) = *ui.player.borrow() {
+                let (audio_tracks, sub_tracks, chapter_list) = mpv.fetch_lists();
+                {
+                    let mut st = ui.state.borrow_mut();
+                    st.last_audio_count = audio_tracks.len();
+                    st.last_sub_count = sub_tracks.len();
+                }
+                snap.audio_tracks = audio_tracks;
+                snap.sub_tracks = sub_tracks;
+                snap.chapter_list = chapter_list;
+            }
             rebuild_tracks_drawer(ui, &snap);
         }
 

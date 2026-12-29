@@ -64,6 +64,7 @@ const MPV_RENDER_PARAM_API_TYPE: c_int = 1;
 const MPV_RENDER_PARAM_OPENGL_INIT_PARAMS: c_int = 2;
 const MPV_RENDER_PARAM_OPENGL_FBO: c_int = 3;
 const MPV_RENDER_PARAM_FLIP_Y: c_int = 4;
+const MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME: c_int = 12;
 
 const MPV_RENDER_UPDATE_FRAME: u64 = 1;
 const GL_FRAMEBUFFER_BINDING: u32 = 0x8CA6;
@@ -127,6 +128,7 @@ extern "C" {
     );
     fn mpv_render_context_update(ctx: *mut MpvRenderContext) -> u64;
     fn mpv_render_context_render(ctx: *mut MpvRenderContext, params: *mut MpvRenderParam) -> c_int;
+    fn mpv_render_context_report_swap(ctx: *mut MpvRenderContext);
     fn mpv_render_context_free(ctx: *mut MpvRenderContext);
 }
 
@@ -312,6 +314,7 @@ pub struct PlayerSnapshot {
     pub disc_menu_active: bool,
     pub chapter: i64,
     pub chapters: i64,
+    pub track_count: i64,
     pub chapter_list: Vec<ChapterInfo>,
     pub audio_tracks: Vec<TrackInfo>,
     pub sub_tracks: Vec<TrackInfo>,
@@ -506,6 +509,22 @@ impl MpvPlayer {
         unsafe {
             let c_locale = CString::new("C").unwrap();
             setlocale(LC_NUMERIC, c_locale.as_ptr());
+            #[cfg(windows)]
+            {
+                // Ensure UCRT's setlocale is also set to "C" in case Rust links MSVCRT
+                // (x86_64-pc-windows-gnu) while MSYS2 UCRT64 libmpv-2.dll links ucrtbase.dll.
+                type SetLocaleFn = unsafe extern "C" fn(c_int, *const c_char) -> *mut c_char;
+                for dll_name in [b"ucrtbase.dll\0".as_slice(), b"msvcrt.dll\0".as_slice()] {
+                    let hmod = GetModuleHandleA(dll_name.as_ptr() as *const c_char);
+                    if !hmod.is_null() {
+                        let proc = GetProcAddress(hmod, b"setlocale\0".as_ptr() as *const c_char);
+                        if !proc.is_null() {
+                            let f: SetLocaleFn = std::mem::transmute(proc);
+                            f(LC_NUMERIC, c_locale.as_ptr());
+                        }
+                    }
+                }
+            }
 
             let handle = mpv_create();
             if handle.is_null() {
@@ -533,6 +552,7 @@ impl MpvPlayer {
             player.set_option_str("audio-display", "no");
             player.set_option_str("framedrop", "vo");
             player.set_option_str("video-sync", "audio");
+            player.set_option_str("video-timing-offset", "0");
             player.set_option_str("cache", "yes");
             player.set_option_str("demuxer-max-bytes", "150MiB");
             player.set_option_str("hwdec-codecs", "all");
@@ -560,10 +580,9 @@ impl MpvPlayer {
 
     pub fn apply_config(&self, config: &AppConfig) {
         #[cfg(windows)]
-        let hwdec = if config.hwdec == "auto-safe" {
-            "d3d11va-copy"
-        } else {
-            config.hwdec.as_str()
+        let hwdec = match config.hwdec.as_str() {
+            "auto-safe" | "auto-copy" => "d3d11va-copy",
+            other => other,
         };
         #[cfg(not(windows))]
         let hwdec = config.hwdec.as_str();
@@ -639,6 +658,9 @@ impl MpvPlayer {
                 internal_format: 0,
             };
             let mut flip_y: c_int = 1;
+            // Never sleep/block GTK4's UI main thread waiting for target PTS; GTK's
+            // frame clock already paces presentation to display vsync.
+            let mut block_for_target_time: c_int = 0;
             let mut params = [
                 MpvRenderParam {
                     param_type: MPV_RENDER_PARAM_OPENGL_FBO,
@@ -647,6 +669,10 @@ impl MpvPlayer {
                 MpvRenderParam {
                     param_type: MPV_RENDER_PARAM_FLIP_Y,
                     data: (&mut flip_y as *mut c_int).cast(),
+                },
+                MpvRenderParam {
+                    param_type: MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
+                    data: (&mut block_for_target_time as *mut c_int).cast(),
                 },
                 MpvRenderParam {
                     param_type: MPV_RENDER_PARAM_INVALID,
@@ -659,6 +685,8 @@ impl MpvPlayer {
                     .to_string_lossy()
                     .to_string();
                 eprintln!("SpinDeck mpv_render_context_render error: {msg}");
+            } else {
+                mpv_render_context_report_swap(self.render_ctx);
             }
         }
     }
@@ -926,6 +954,12 @@ impl MpvPlayer {
     }
 
     pub fn poll_snapshot(&self) -> PlayerSnapshot {
+        self.poll_snapshot_opts(true)
+    }
+
+    /// Lightweight poll that skips expensive JSON serialization/parsing of `track-list`
+    /// and `chapter-list` unless `fetch_lists` is true.
+    pub fn poll_snapshot_opts(&self, fetch_lists: bool) -> PlayerSnapshot {
         let mut ended = false;
         unsafe {
             loop {
@@ -946,11 +980,15 @@ impl MpvPlayer {
             }
         }
 
-        let track_json = self.get_property_string("track-list").unwrap_or_default();
-        let (audio_tracks, sub_tracks) = parse_track_list(&track_json);
-
-        let chapter_json = self.get_property_string("chapter-list").unwrap_or_default();
-        let chapter_list = parse_chapter_list(&chapter_json);
+        let (audio_tracks, sub_tracks, chapter_list) = if fetch_lists {
+            let track_json = self.get_property_string("track-list").unwrap_or_default();
+            let (a, s) = parse_track_list(&track_json);
+            let chapter_json = self.get_property_string("chapter-list").unwrap_or_default();
+            let c = parse_chapter_list(&chapter_json);
+            (a, s, c)
+        } else {
+            (Vec::new(), Vec::new(), Vec::new())
+        };
 
         let eof = self.get_property_flag("eof-reached").unwrap_or(false);
 
@@ -965,6 +1003,7 @@ impl MpvPlayer {
             disc_menu_active: self.get_property_flag("disc-menu-active").unwrap_or(false),
             chapter: self.get_property_i64("chapter").unwrap_or(0),
             chapters: self.get_property_i64("chapters").unwrap_or(0),
+            track_count: self.get_property_i64("track-list/count").unwrap_or(0),
             chapter_list,
             audio_tracks,
             sub_tracks,
@@ -988,6 +1027,14 @@ impl MpvPlayer {
             audio_bitrate: self.get_property_double("audio-bitrate").unwrap_or(0.0),
             ended: ended || eof,
         }
+    }
+
+    pub fn fetch_lists(&self) -> (Vec<TrackInfo>, Vec<TrackInfo>, Vec<ChapterInfo>) {
+        let track_json = self.get_property_string("track-list").unwrap_or_default();
+        let (audio, sub) = parse_track_list(&track_json);
+        let chapter_json = self.get_property_string("chapter-list").unwrap_or_default();
+        let chapters = parse_chapter_list(&chapter_json);
+        (audio, sub, chapters)
     }
 }
 

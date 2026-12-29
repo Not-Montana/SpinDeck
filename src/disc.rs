@@ -30,12 +30,53 @@ extern "C" {
 
 #[cfg(windows)]
 const DRIVE_CDROM: u32 = 5;
+#[cfg(windows)]
+const GENERIC_READ: u32 = 0x8000_0000;
+#[cfg(windows)]
+const FILE_SHARE_READ: u32 = 0x0000_0001;
+#[cfg(windows)]
+const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+#[cfg(windows)]
+const OPEN_EXISTING: u32 = 3;
+#[cfg(windows)]
+const FSCTL_LOCK_VOLUME: u32 = 0x0009_0018;
+#[cfg(windows)]
+const FSCTL_DISMOUNT_VOLUME: u32 = 0x0009_0020;
+#[cfg(windows)]
+const IOCTL_STORAGE_MEDIA_REMOVAL: u32 = 0x002D_4804;
+#[cfg(windows)]
+const IOCTL_STORAGE_EJECT_MEDIA: u32 = 0x002D_4808;
+#[cfg(windows)]
+const IOCTL_STORAGE_LOAD_MEDIA: u32 = 0x002D_480C;
+
+#[cfg(windows)]
+static WIN_TRAY_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn GetLogicalDrives() -> u32;
     fn GetDriveTypeA(lp_root_path_name: *const c_char) -> u32;
+    fn CreateFileA(
+        lp_file_name: *const c_char,
+        dw_desired_access: u32,
+        dw_share_mode: u32,
+        lp_security_attributes: *mut std::ffi::c_void,
+        dw_creation_disposition: u32,
+        dw_flags_and_attributes: u32,
+        h_template_file: *mut std::ffi::c_void,
+    ) -> *mut std::ffi::c_void;
+    fn DeviceIoControl(
+        h_device: *mut std::ffi::c_void,
+        dw_io_control_code: u32,
+        lp_in_buffer: *mut std::ffi::c_void,
+        n_in_buffer_size: u32,
+        lp_out_buffer: *mut std::ffi::c_void,
+        n_out_buffer_size: u32,
+        lp_bytes_returned: *mut u32,
+        lp_overlapped: *mut std::ffi::c_void,
+    ) -> i32;
+    fn CloseHandle(h_object: *mut std::ffi::c_void) -> i32;
 }
 
 #[repr(C)]
@@ -204,7 +245,11 @@ pub fn find_optical_devices(preferred: &str) -> Vec<String> {
 }
 
 pub fn has_java_runtime() -> bool {
-    Command::new("which")
+    #[cfg(windows)]
+    let cmd = "where";
+    #[cfg(not(windows))]
+    let cmd = "which";
+    Command::new(cmd)
         .arg("java")
         .output()
         .map(|o| o.status.success())
@@ -477,6 +522,11 @@ pub fn probe_optical_disc(preferred_device: &str) -> DiscInfo {
         kind.label().to_string()
     };
 
+    #[cfg(windows)]
+    if kind != DiscKind::Empty {
+        WIN_TRAY_OPEN.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
     DiscInfo {
         kind,
         device: Some(device),
@@ -487,12 +537,139 @@ pub fn probe_optical_disc(preferred_device: &str) -> DiscInfo {
     }
 }
 
+#[cfg(windows)]
+fn format_win_volume_path(device: &str) -> String {
+    let trimmed = device.trim().trim_end_matches(['\\', '/']);
+    if trimmed.starts_with(r"\\.\") {
+        trimmed.to_string()
+    } else if trimmed.len() == 2 && trimmed.as_bytes()[1] == b':' {
+        format!(r"\\.\{trimmed}")
+    } else if trimmed.len() == 1 && trimmed.as_bytes()[0].is_ascii_alphabetic() {
+        format!(r"\\.\{trimmed}:")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+#[cfg(windows)]
+fn win_open_drive(device: &str) -> Option<*mut std::ffi::c_void> {
+    let vol = format_win_volume_path(device);
+    let c_vol = CString::new(vol).ok()?;
+    let handle = unsafe {
+        CreateFileA(
+            c_vol.as_ptr(),
+            GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            std::ptr::null_mut(),
+            OPEN_EXISTING,
+            0,
+            std::ptr::null_mut(),
+        )
+    };
+    let invalid = (-1isize) as *mut std::ffi::c_void;
+    if handle.is_null() || handle == invalid {
+        None
+    } else {
+        Some(handle)
+    }
+}
+
+#[cfg(windows)]
+fn win_eject_device(device: &str) -> bool {
+    let Some(handle) = win_open_drive(device) else {
+        return false;
+    };
+    unsafe {
+        let mut returned: u32 = 0;
+        // Best-effort lock, dismount, and allow-removal before ejecting media
+        let _ = DeviceIoControl(
+            handle,
+            FSCTL_LOCK_VOLUME,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            0,
+            &mut returned,
+            std::ptr::null_mut(),
+        );
+        let _ = DeviceIoControl(
+            handle,
+            FSCTL_DISMOUNT_VOLUME,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            0,
+            &mut returned,
+            std::ptr::null_mut(),
+        );
+        let mut prevent: u8 = 0;
+        let _ = DeviceIoControl(
+            handle,
+            IOCTL_STORAGE_MEDIA_REMOVAL,
+            (&mut prevent as *mut u8).cast(),
+            1,
+            std::ptr::null_mut(),
+            0,
+            &mut returned,
+            std::ptr::null_mut(),
+        );
+        let ok = DeviceIoControl(
+            handle,
+            IOCTL_STORAGE_EJECT_MEDIA,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            0,
+            &mut returned,
+            std::ptr::null_mut(),
+        ) != 0;
+        CloseHandle(handle);
+        if ok {
+            WIN_TRAY_OPEN.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        ok
+    }
+}
+
+#[cfg(windows)]
+fn win_close_tray(device: &str) -> bool {
+    let Some(handle) = win_open_drive(device) else {
+        return false;
+    };
+    unsafe {
+        let mut returned: u32 = 0;
+        let ok = DeviceIoControl(
+            handle,
+            IOCTL_STORAGE_LOAD_MEDIA,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            0,
+            &mut returned,
+            std::ptr::null_mut(),
+        ) != 0;
+        CloseHandle(handle);
+        if ok {
+            WIN_TRAY_OPEN.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
+        ok
+    }
+}
+
 pub fn eject_disc(preferred_device: &str) -> Result<String, String> {
     let devices = find_optical_devices(preferred_device);
     let Some(device) = devices.first().cloned() else {
         return Err("No optical disc drive detected".to_string());
     };
 
+    #[cfg(windows)]
+    {
+        if win_eject_device(&device) {
+            return Ok(format!("Ejected {device}"));
+        }
+    }
+
+    #[cfg(unix)]
     match Command::new("eject").arg(&device).output() {
         Ok(out) if out.status.success() => return Ok(format!("Ejected {device}")),
         _ => {}
@@ -501,6 +678,8 @@ pub fn eject_disc(preferred_device: &str) -> Result<String, String> {
     if let Ok(c_dev) = CString::new(device.as_str()) {
         let rc = unsafe { cdio_eject_media_drive(c_dev.as_ptr()) };
         if rc == 0 {
+            #[cfg(windows)]
+            WIN_TRAY_OPEN.store(true, std::sync::atomic::Ordering::Relaxed);
             return Ok(format!("Ejected {device}"));
         }
     }
@@ -508,7 +687,7 @@ pub fn eject_disc(preferred_device: &str) -> Result<String, String> {
     Err(format!("Could not eject {device}"))
 }
 
-/// Queries Linux `CDROM_DRIVE_STATUS` on the optical drive.
+/// Queries optical drive tray status.
 /// Returns `Some(true)` if the tray is open, `Some(false)` if closed, or `None` if unknown.
 #[cfg(unix)]
 pub fn is_tray_open(preferred_device: &str) -> Option<bool> {
@@ -528,34 +707,40 @@ pub fn is_tray_open(preferred_device: &str) -> Option<bool> {
 }
 
 #[cfg(windows)]
-pub fn is_tray_open(_preferred_device: &str) -> Option<bool> {
-    None
+pub fn is_tray_open(preferred_device: &str) -> Option<bool> {
+    if find_optical_devices(preferred_device).is_empty() {
+        return None;
+    }
+    Some(WIN_TRAY_OPEN.load(std::sync::atomic::Ordering::Relaxed))
 }
 
-/// Smart tray toggle: closes if open (`eject -t`), opens if closed (`eject`),
-/// or delegates to `eject -T` if drive status cannot be queried.
+/// Smart tray toggle: closes if open, opens if closed, or delegates to `eject -T` on Unix
+/// if drive status cannot be queried.
 /// Returns `(status_message, tray_is_now_open)`.
 pub fn toggle_disc_tray(preferred_device: &str) -> Result<(String, bool), String> {
     let devices = find_optical_devices(preferred_device);
-    let Some(device) = devices.first().cloned() else {
+    let Some(_device) = devices.first().cloned() else {
         return Err("No optical disc drive detected".to_string());
     };
 
     match is_tray_open(preferred_device) {
         Some(true) => close_disc_tray(preferred_device).map(|m| (m, false)),
         Some(false) => eject_disc(preferred_device).map(|m| (m, true)),
-        None => match Command::new("eject").args(["-T", &device]).output() {
-            Ok(out) if out.status.success() => {
-                let open_now = is_tray_open(preferred_device).unwrap_or(false);
-                let msg = if open_now {
-                    format!("Ejected {device}")
-                } else {
-                    format!("Closed tray on {device}")
-                };
-                Ok((msg, open_now))
+        None => {
+            #[cfg(unix)]
+            if let Ok(out) = Command::new("eject").args(["-T", &_device]).output() {
+                if out.status.success() {
+                    let open_now = is_tray_open(preferred_device).unwrap_or(false);
+                    let msg = if open_now {
+                        format!("Ejected {_device}")
+                    } else {
+                        format!("Closed tray on {_device}")
+                    };
+                    return Ok((msg, open_now));
+                }
             }
-            _ => eject_disc(preferred_device).map(|m| (m, true)),
-        },
+            eject_disc(preferred_device).map(|m| (m, true))
+        }
     }
 }
 
@@ -565,6 +750,15 @@ pub fn close_disc_tray(preferred_device: &str) -> Result<String, String> {
         return Err("No optical disc drive detected".to_string());
     };
 
+    #[cfg(windows)]
+    {
+        if win_close_tray(&device) {
+            return Ok(format!("Closed tray on {device}"));
+        }
+        return Err(format!("Could not close tray on {device}"));
+    }
+
+    #[cfg(unix)]
     match Command::new("eject").args(["-t", &device]).output() {
         Ok(out) if out.status.success() => Ok(format!("Closed tray on {device}")),
         _ => Err(format!("Could not close tray on {device}")),
@@ -778,5 +972,14 @@ mod tests {
         fs::write(&dir, b"dummy").unwrap();
         assert_eq!(classify_local_disc_path(&dir), Some(DiscKind::BluRay));
         let _ = fs::remove_file(dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn formats_windows_volume_device_paths() {
+        assert_eq!(format_win_volume_path("D:"), r"\\.\D:");
+        assert_eq!(format_win_volume_path(r"D:\"), r"\\.\D:");
+        assert_eq!(format_win_volume_path("e"), r"\\.\e:");
+        assert_eq!(format_win_volume_path(r"\\.\F:"), r"\\.\F:");
     }
 }

@@ -4,6 +4,7 @@ fn main() {
         println!("cargo:rustc-link-lib=mpv");
         println!("cargo:rustc-link-lib=cdio");
         println!("cargo:rustc-link-lib=opengl32");
+        println!("cargo:rustc-link-lib=ole32");
     } else {
         println!("cargo:rustc-link-lib=mpv");
         println!("cargo:rustc-link-lib=cdio");
