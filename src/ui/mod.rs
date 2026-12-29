@@ -348,6 +348,9 @@ pub fn build_app(
     initial_path: Option<PathBuf>,
     snapshot: Option<SnapshotRequest>,
 ) {
+    if let Some(settings) = gtk4::Settings::default() {
+        settings.set_gtk_application_prefer_dark_theme(true);
+    }
     let initial_scale = initial_monitor_scale();
     let css_provider = Rc::new(RefCell::new(load_css(initial_scale)));
 
@@ -1217,10 +1220,20 @@ pub fn build_app(
     ));
 
     // DVD Region
-    let dvd_regions = StringList::new(&["auto", "1", "2", "3", "4", "5", "6", "7", "8"]);
+    let dvd_regions = StringList::new(&[
+        "Region-Free (Auto)",
+        "Region 1 (US / Canada)",
+        "Region 2 (EU / Japan / UK)",
+        "Region 3 (SE Asia)",
+        "Region 4 (AU / LATAM)",
+        "Region 5 (India / Africa)",
+        "Region 6 (China)",
+        "Region 7 (Reserved)",
+        "Region 8 (International)",
+    ]);
     let dvd_dd = DropDown::new(Some(dvd_regions), None::<gtk4::Expression>);
     dvd_dd.add_css_class("tv-dropdown");
-    dvd_dd.set_size_request(spx(210, initial_scale), -1);
+    dvd_dd.set_size_request(spx(260, initial_scale), -1);
     dvd_dd.set_valign(Align::Center);
     let cur_dvd_idx = match state.borrow().config.dvd_region.as_str() {
         "1" => 1,
@@ -1241,10 +1254,15 @@ pub fn build_app(
     ));
 
     // Blu-ray Region
-    let bd_regions = StringList::new(&["auto", "a", "b", "c"]);
+    let bd_regions = StringList::new(&[
+        "Region-Free (Auto)",
+        "Region A (Americas / JP)",
+        "Region B (Europe / AU)",
+        "Region C (Asia / RU)",
+    ]);
     let bd_dd = DropDown::new(Some(bd_regions), None::<gtk4::Expression>);
     bd_dd.add_css_class("tv-dropdown");
-    bd_dd.set_size_request(spx(210, initial_scale), -1);
+    bd_dd.set_size_request(spx(260, initial_scale), -1);
     bd_dd.set_valign(Align::Center);
     let cur_bd_idx = match state.borrow().config.bluray_region.as_str() {
         "a" => 1,
@@ -1260,32 +1278,58 @@ pub fn build_app(
     ));
 
     // Hardware decoding
-    let hw_opts = StringList::new(&["auto-copy", "auto-safe", "no"]);
+    #[cfg(windows)]
+    let hw_labels = [
+        "D3D11VA (GPU Zero-Copy)",
+        "D3D11VA (Copy Fallback)",
+        "Software (CPU Decode)",
+    ];
+    #[cfg(not(windows))]
+    let hw_labels = [
+        "Hardware (Safe Auto)",
+        "Hardware (VA-API / Copy)",
+        "Software (CPU Decode)",
+    ];
+    let hw_opts = StringList::new(&hw_labels);
     let hw_dd = DropDown::new(Some(hw_opts), None::<gtk4::Expression>);
     hw_dd.add_css_class("tv-dropdown");
-    hw_dd.set_size_request(spx(210, initial_scale), -1);
+    hw_dd.set_size_request(spx(260, initial_scale), -1);
     hw_dd.set_valign(Align::Center);
     hw_dd.set_selected(match state.borrow().config.hwdec.as_str() {
-        "auto-safe" => 1,
+        "auto-copy" => 1,
         "no" => 2,
         _ => 0,
     });
+    #[cfg(windows)]
+    let hw_desc = "D3D11VA GPU zero-copy is fastest; use Copy Fallback or Software CPU if a video glitches.";
+    #[cfg(not(windows))]
+    let hw_desc = "Use GPU hardware decoding for smooth playback, or Software CPU if a codec has issues.";
     settings_box.append(&make_settings_row(
         "Hardware Video Decoding",
-        "D3D11VA on Windows · auto-copy on Linux; choose no for software decoding.",
+        hw_desc,
         &hw_dd,
     ));
 
     // Optical device override
     let dev_entry = Entry::new();
-    dev_entry.set_placeholder_text(Some("Auto (/dev/sr0)"));
+    #[cfg(windows)]
+    let (dev_placeholder, dev_desc) = (
+        "Auto (D:, E:, …)",
+        "Leave empty to auto-detect optical drives (e.g. D:, E:).",
+    );
+    #[cfg(not(windows))]
+    let (dev_placeholder, dev_desc) = (
+        "Auto (/dev/sr0)",
+        "Leave empty to auto-detect /dev/sr0, /dev/dvd, or /dev/cdrom.",
+    );
+    dev_entry.set_placeholder_text(Some(dev_placeholder));
     dev_entry.set_text(&state.borrow().config.optical_device);
     dev_entry.add_css_class("tv-entry");
-    dev_entry.set_size_request(spx(210, initial_scale), -1);
+    dev_entry.set_size_request(spx(260, initial_scale), -1);
     dev_entry.set_valign(Align::Center);
     settings_box.append(&make_settings_row(
         "Optical Drive Device Path",
-        "Leave empty to auto-detect /dev/sr0, /dev/dvd, or /dev/cdrom.",
+        dev_desc,
         &dev_entry,
     ));
 
@@ -1327,10 +1371,10 @@ pub fn build_app(
     ));
 
     // Accent theme
-    let accent_opts = StringList::new(&["cyan", "amber", "emerald"]);
+    let accent_opts = StringList::new(&["Cyan Midnight", "Warm Amber", "Retro Emerald"]);
     let accent_dd = DropDown::new(Some(accent_opts), None::<gtk4::Expression>);
     accent_dd.add_css_class("tv-dropdown");
-    accent_dd.set_size_request(spx(180, initial_scale), -1);
+    accent_dd.set_size_request(spx(260, initial_scale), -1);
     accent_dd.set_valign(Align::Center);
     accent_dd.set_selected(match state.borrow().config.accent_theme.as_str() {
         "amber" => 1,
@@ -1511,6 +1555,7 @@ pub fn build_app(
         let bd_dd = bd_dd.clone();
         let hw_dd = hw_dd.clone();
         let dev_entry = dev_entry.clone();
+        let accent_dd = accent_dd.clone();
         let remote_rev = remote_rev.clone();
         let tracks_rev = tracks_rev.clone();
         let tracks_outer = tracks_outer.clone();
@@ -1590,11 +1635,12 @@ pub fn build_app(
             settings_box.set_margin_top(spx(10, new_scale));
             settings_box.set_margin_bottom(spx(30, new_scale));
             u.settings_folders_box.set_spacing(spx(12, new_scale));
-            let ctrl_w = spx(210, new_scale);
+            let ctrl_w = spx(260, new_scale);
             dvd_dd.set_size_request(ctrl_w, -1);
             bd_dd.set_size_request(ctrl_w, -1);
             hw_dd.set_size_request(ctrl_w, -1);
             dev_entry.set_size_request(ctrl_w, -1);
+            accent_dd.set_size_request(ctrl_w, -1);
 
             remote_rev.set_margin_end(spx(26, new_scale));
             tracks_rev.set_margin_start(spx(26, new_scale));
@@ -2112,9 +2158,9 @@ pub fn build_app(
         let u = ui.clone();
         hw_dd.connect_selected_notify(move |dd| {
             let val = match dd.selected() {
-                1 => "auto-safe",
+                1 => "auto-copy",
                 2 => "no",
-                _ => "auto-copy",
+                _ => "auto-safe",
             };
             let cfg = {
                 let mut st = u.state.borrow_mut();

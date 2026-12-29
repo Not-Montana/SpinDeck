@@ -602,13 +602,14 @@ impl MpvPlayer {
     pub fn apply_config(&self, config: &AppConfig) {
         #[cfg(windows)]
         let hwdec = match config.hwdec.as_str() {
-            "auto-safe" | "auto-copy" => {
+            "auto-safe" => {
                 if self.native_wid {
                     "d3d11va,d3d11va-copy"
                 } else {
                     "d3d11va-copy"
                 }
             }
+            "auto-copy" => "d3d11va-copy",
             other => other,
         };
         #[cfg(not(windows))]
