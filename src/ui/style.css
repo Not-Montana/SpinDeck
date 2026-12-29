@@ -19,8 +19,13 @@ window.spindeck-window {
     font-family: "Inter", "Cantarell", "Noto Sans", sans-serif;
 }
 
-window.exit-dialog {
+window.exit-dialog,
+window.osd-overlay-window {
     background: transparent;
+}
+
+.video-backdrop {
+    background: #000000;
 }
 
 /* Top Floating Pill Navigation Bar */

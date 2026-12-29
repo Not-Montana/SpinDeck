@@ -502,10 +502,20 @@ pub fn format_channels(count: i64) -> &'static str {
 pub struct MpvPlayer {
     handle: *mut MpvHandle,
     render_ctx: *mut MpvRenderContext,
+    native_wid: bool,
 }
 
 impl MpvPlayer {
     pub fn new(config: &AppConfig) -> Result<Self, String> {
+        Self::new_internal(config, None)
+    }
+
+    #[cfg(windows)]
+    pub fn new_with_wid(config: &AppConfig, wid: i64) -> Result<Self, String> {
+        Self::new_internal(config, Some(wid))
+    }
+
+    fn new_internal(config: &AppConfig, wid: Option<i64>) -> Result<Self, String> {
         unsafe {
             let c_locale = CString::new("C").unwrap();
             setlocale(LC_NUMERIC, c_locale.as_ptr());
@@ -534,9 +544,28 @@ impl MpvPlayer {
             let player = Self {
                 handle,
                 render_ctx: ptr::null_mut(),
+                native_wid: wid.is_some(),
             };
 
-            player.set_option_str("vo", "libmpv");
+            if let Some(hwnd) = wid {
+                // Native Windows D3D11 --wid embedding: bypasses Mesa OpenGL-on-D3D12
+                // and GtkGLArea->Vulkan FBO readback for zero-copy d3d11va presentation.
+                player.set_option_str("wid", &hwnd.to_string());
+                player.set_option_str("vo", "gpu");
+                player.set_option_str("gpu-api", "d3d11");
+                player.set_option_str("d3d11-flip", "yes");
+                player.set_option_str("keepaspect", "yes");
+                player.set_option_str("input-cursor", "no");
+                player.set_option_str("cursor-autohide", "no");
+            } else {
+                player.set_option_str("vo", "libmpv");
+                player.set_option_str("video-timing-offset", "0");
+                #[cfg(windows)]
+                {
+                    player.set_option_str("profile", "fast");
+                    player.set_option_str("vd-lavc-threads", "0");
+                }
+            }
             player.set_option_str("keep-open", "yes");
             player.set_option_str("idle", "yes");
             player.set_option_str("terminal", "no");
@@ -552,17 +581,9 @@ impl MpvPlayer {
             player.set_option_str("audio-display", "no");
             player.set_option_str("framedrop", "vo");
             player.set_option_str("video-sync", "audio");
-            player.set_option_str("video-timing-offset", "0");
             player.set_option_str("cache", "yes");
             player.set_option_str("demuxer-max-bytes", "150MiB");
             player.set_option_str("hwdec-codecs", "all");
-            #[cfg(windows)]
-            {
-                // On Windows (especially ARM64 Snapdragon X Elite Adreno), D3D11VA is the
-                // native hardware decoder; fast profile avoids heavy OpenGL-over-D3D12 shaders.
-                player.set_option_str("profile", "fast");
-                player.set_option_str("vd-lavc-threads", "0");
-            }
             player.apply_config(config);
 
             let err = mpv_initialize(handle);
@@ -581,7 +602,13 @@ impl MpvPlayer {
     pub fn apply_config(&self, config: &AppConfig) {
         #[cfg(windows)]
         let hwdec = match config.hwdec.as_str() {
-            "auto-safe" | "auto-copy" => "d3d11va-copy",
+            "auto-safe" | "auto-copy" => {
+                if self.native_wid {
+                    "d3d11va,d3d11va-copy"
+                } else {
+                    "d3d11va-copy"
+                }
+            }
             other => other,
         };
         #[cfg(not(windows))]
@@ -596,12 +623,16 @@ impl MpvPlayer {
         self.set_volume(config.volume);
     }
 
+    pub fn is_native_wid(&self) -> bool {
+        self.native_wid
+    }
+
     pub fn has_render_context(&self) -> bool {
-        !self.render_ctx.is_null()
+        self.native_wid || !self.render_ctx.is_null()
     }
 
     pub fn init_render_context(&mut self) -> Result<(), String> {
-        if !self.render_ctx.is_null() {
+        if self.native_wid || !self.render_ctx.is_null() {
             return Ok(());
         }
         unsafe {

@@ -9,7 +9,9 @@ use crate::disc::{
 };
 use crate::gamepad::{start_gamepad_monitor, Direction as PadDir, GamepadEvent, GamepadHandle};
 use crate::library::{format_time, scan_folders, scan_single_file, MediaFilter, MediaItem, MediaKind};
-use crate::mpv::{map_widget_to_video_norm, take_frame_dirty, DiscNavAction, MpvPlayer};
+use crate::mpv::{map_widget_to_video_norm, DiscNavAction, MpvPlayer};
+#[cfg(not(windows))]
+use crate::mpv::take_frame_dirty;
 use crate::thumbnails::ThumbnailManager;
 use crate::ui::disc_art::{make_card_artwork, DiscVisualTheme, SpinningDisc};
 use crate::ui::file_browser::{BrowserMode, FileBrowser};
@@ -18,10 +20,12 @@ use crate::visualizer::AudioVisualizer;
 use gtk4::gdk::{Display, Key};
 use gtk4::glib;
 use gtk4::prelude::*;
+#[cfg(not(windows))]
+use gtk4::GLArea;
 use gtk4::{
     Align, Application, ApplicationWindow, Box as GtkBox, Button, ContentFit, CssProvider,
     DropDown, Entry, EventControllerKey, EventControllerMotion, FileDialog, FileFilter, FlowBox,
-    GLArea, GestureClick, Label, Orientation, Overlay, Picture, PolicyType, Revealer,
+    GestureClick, Label, Orientation, Overlay, Picture, PolicyType, Revealer,
     EventControllerScroll, EventControllerScrollFlags,
     RevealerTransitionType, Scale, ScrolledWindow, SearchEntry, Stack, StackTransitionType,
     StringList, Switch,
@@ -183,7 +187,18 @@ struct UiRefs {
     lib_empty_label: Label,
     lib_search: SearchEntry,
     // Video stage
+    #[cfg(not(windows))]
     gl_area: GLArea,
+    #[cfg(windows)]
+    video_viewport: GtkBox,
+    #[cfg(windows)]
+    osd_window: gtk4::Window,
+    #[cfg(windows)]
+    video_toast_revealer: Revealer,
+    #[cfg(windows)]
+    video_toast_label: Label,
+    #[cfg(windows)]
+    win_video_host: Rc<RefCell<Option<crate::win_video::WinVideoHost>>>,
     video_top_rev: Revealer,
     video_bot_rev: Revealer,
     video_title: Label,
@@ -342,6 +357,7 @@ pub fn build_app(
     let disc_info = probe_optical_disc(&config.optical_device);
     let has_java = has_java_runtime();
 
+    #[cfg(not(windows))]
     let mpv = match MpvPlayer::new(&config) {
         Ok(p) => Some(p),
         Err(e) => {
@@ -349,6 +365,10 @@ pub fn build_app(
             None
         }
     };
+    // On Windows, MpvPlayer is initialized with our embedded native D3D11 child HWND
+    // inside window.connect_realize (zero-copy d3d11va, no OpenGL-on-D3D12).
+    #[cfg(windows)]
+    let mpv: Option<MpvPlayer> = None;
 
     let osd_timeout = Duration::from_secs(config.osd_timeout_secs.max(1));
     let state = Rc::new(RefCell::new(AppState {
@@ -690,11 +710,54 @@ pub fn build_app(
 
     // ---- Build Video / Disc Menu Screen ----
     let video_overlay = Overlay::new();
-    let gl_area = GLArea::new();
-    gl_area.set_hexpand(true);
-    gl_area.set_vexpand(true);
-    gl_area.set_auto_render(false);
-    video_overlay.set_child(Some(&gl_area));
+    #[cfg(not(windows))]
+    let gl_area = {
+        let area = GLArea::new();
+        area.set_hexpand(true);
+        area.set_vexpand(true);
+        area.set_auto_render(false);
+        video_overlay.set_child(Some(&area));
+        area
+    };
+    #[cfg(windows)]
+    let video_viewport = {
+        let box_v = GtkBox::new(Orientation::Vertical, 0);
+        box_v.add_css_class("video-backdrop");
+        box_v.set_hexpand(true);
+        box_v.set_vexpand(true);
+        video_overlay.set_child(Some(&box_v));
+        box_v
+    };
+    #[cfg(windows)]
+    let (osd_window, osd_overlay, osd_hit_box, video_toast_revealer, video_toast_label) = {
+        let ow = gtk4::Window::builder()
+            .transient_for(&window)
+            .decorated(false)
+            .resizable(false)
+            .title("SpinDeck OSD")
+            .build();
+        ow.add_css_class("osd-overlay-window");
+        let ov = Overlay::new();
+        let hit = GtkBox::new(Orientation::Vertical, 0);
+        hit.set_hexpand(true);
+        hit.set_vexpand(true);
+        ov.set_child(Some(&hit));
+        let v_toast_rev = Revealer::new();
+        v_toast_rev.set_transition_type(RevealerTransitionType::SlideDown);
+        v_toast_rev.set_halign(Align::Center);
+        v_toast_rev.set_valign(Align::Start);
+        v_toast_rev.set_margin_top(26);
+        let v_toast_lbl = Label::new(Some(""));
+        v_toast_lbl.add_css_class("status-toast");
+        v_toast_rev.set_child(Some(&v_toast_lbl));
+        ov.add_overlay(&v_toast_rev);
+        ow.set_child(Some(&ov));
+        (ow, ov, hit, v_toast_rev, v_toast_lbl)
+    };
+    #[cfg(windows)]
+    let osd_host_overlay = &osd_overlay;
+    #[cfg(not(windows))]
+    let osd_host_overlay = &video_overlay;
 
     // Intentional audio-track stage overlay for MP3/FLAC items inside mixed video playlists
     let video_audio_stage = GtkBox::new(Orientation::Vertical, 16);
@@ -773,7 +836,7 @@ pub fn build_app(
     video_top_bar.append(&video_stats_label);
 
     video_top_rev.set_child(Some(&video_top_bar));
-    video_overlay.add_overlay(&video_top_rev);
+    osd_host_overlay.add_overlay(&video_top_rev);
 
     // Bottom OSD
     let video_bot_rev = Revealer::new();
@@ -842,7 +905,7 @@ pub fn build_app(
     video_bot_bar.append(&ctrl_row);
 
     video_bot_rev.set_child(Some(&video_bot_bar));
-    video_overlay.add_overlay(&video_bot_rev);
+    osd_host_overlay.add_overlay(&video_bot_rev);
 
     // Slide-out Disc Menu Remote Drawer (right side)
     let remote_rev = Revealer::new();
@@ -939,7 +1002,7 @@ pub fn build_app(
     remote_box.append(&remote_java_hint);
 
     remote_rev.set_child(Some(&remote_box));
-    video_overlay.add_overlay(&remote_rev);
+    osd_host_overlay.add_overlay(&remote_rev);
 
     // Slide-out Tracks / Chapters Drawer (left side)
     let tracks_rev = Revealer::new();
@@ -1002,7 +1065,7 @@ pub fn build_app(
     tracks_scroll.set_child(Some(&tracks_inner));
     tracks_outer.append(&tracks_scroll);
     tracks_rev.set_child(Some(&tracks_outer));
-    video_overlay.add_overlay(&tracks_rev);
+    osd_host_overlay.add_overlay(&tracks_rev);
 
     stack.add_named(&video_overlay, Some("video"));
 
@@ -1355,7 +1418,18 @@ pub fn build_app(
         lib_heading_label,
         lib_empty_label,
         lib_search: lib_search.clone(),
+        #[cfg(not(windows))]
         gl_area: gl_area.clone(),
+        #[cfg(windows)]
+        video_viewport: video_viewport.clone(),
+        #[cfg(windows)]
+        osd_window: osd_window.clone(),
+        #[cfg(windows)]
+        video_toast_revealer: video_toast_revealer.clone(),
+        #[cfg(windows)]
+        video_toast_label: video_toast_label.clone(),
+        #[cfg(windows)]
+        win_video_host: Rc::new(RefCell::new(None)),
         video_top_rev: video_top_rev.clone(),
         video_bot_rev: video_bot_rev.clone(),
         video_title,
@@ -1438,6 +1512,7 @@ pub fn build_app(
         let tracks_outer = tracks_outer.clone();
 
         window.add_tick_callback(move |win, _| {
+            sync_win_video_layers(&u);
             let new_scale = compute_ui_scale(win.width(), win.height());
             if (new_scale - u.ui_scale.get()).abs() < 0.001 {
                 return glib::ControlFlow::Continue;
@@ -1458,12 +1533,16 @@ pub fn build_app(
                 );
             }
             restyle_subtree(u.stack.upcast_ref::<gtk4::Widget>());
+            #[cfg(windows)]
+            restyle_subtree(u.osd_window.upcast_ref::<gtk4::Widget>());
 
             u.topbar.set_spacing(spx(18, new_scale));
             let logo_sz = spx(34, new_scale);
             brand_logo.set_size_request(logo_sz, logo_sz);
             u.hint_bar.set_spacing(spx(24, new_scale));
             u.toast_revealer.set_margin_top(spx(26, new_scale));
+            #[cfg(windows)]
+            u.video_toast_revealer.set_margin_top(spx(26, new_scale));
 
             home_box.set_spacing(spx(18, new_scale));
             home_box.set_margin_bottom(spx(18, new_scale));
@@ -1524,7 +1603,8 @@ pub fn build_app(
         });
     }
 
-    // ---- OpenGL / libmpv Render Context Hooks ----
+    // ---- Video Render Backend Hooks ----
+    #[cfg(not(windows))]
     {
         let u = ui.clone();
         gl_area.connect_realize(move |area| {
@@ -1557,6 +1637,7 @@ pub fn build_app(
             }
         });
     }
+    #[cfg(not(windows))]
     {
         let u = ui.clone();
         gl_area.connect_render(move |area, _ctx| {
@@ -1570,6 +1651,7 @@ pub fn build_app(
             glib::Propagation::Stop
         });
     }
+    #[cfg(not(windows))]
     {
         let u = ui.clone();
         gl_area.connect_unrealize(move |area| {
@@ -1579,6 +1661,7 @@ pub fn build_app(
             }
         });
     }
+    #[cfg(not(windows))]
     {
         let u = ui.clone();
         gl_area.add_tick_callback(move |area, _| {
@@ -1593,85 +1676,75 @@ pub fn build_app(
         });
     }
 
-    // ---- Direct Mouse Navigation for DVD & Blu-ray Disc Menus ----
+    #[cfg(windows)]
     {
         let u = ui.clone();
-        let motion = EventControllerMotion::new();
-        motion.connect_motion(move |_, x, y| {
-            let (moved, in_video, menu_active, vw, vh) = {
-                let mut st = u.state.borrow_mut();
-                let moved = match st.last_pointer_pos {
-                    Some((lx, ly)) => (x - lx).abs() >= 3.0 || (y - ly).abs() >= 3.0,
-                    None => {
-                        st.last_pointer_pos = Some((x, y));
-                        false
-                    }
-                };
-                if moved {
-                    st.last_pointer_pos = Some((x, y));
-                    st.touch_osd();
-                }
-                (
-                    moved,
-                    st.screen == ActiveScreen::Video,
-                    st.disc_menu_active,
-                    st.video_width as f64,
-                    st.video_height as f64,
-                )
-            };
-            if !moved {
+        window.connect_realize(move |win| {
+            if u.player.borrow().is_some() {
                 return;
             }
-            show_cursor(&u);
-            if in_video {
-                if menu_active {
-                    let ww = u.gl_area.width() as f64;
-                    let wh = u.gl_area.height() as f64;
-                    if let Some((nx, ny)) = map_widget_to_video_norm(x, y, ww, wh, vw, vh) {
-                        if let Some(ref mpv) = *u.player.borrow() {
-                            mpv.discnav_mouse(false, nx, ny);
-                        }
-                    }
-                } else {
-                    u.video_top_rev.set_reveal_child(true);
-                    u.video_bot_rev.set_reveal_child(true);
+            let cfg = u.state.borrow().config.clone();
+            let host = crate::win_video::hwnd_from_native(win)
+                .and_then(crate::win_video::WinVideoHost::create);
+            let mpv_res = if let Some(h) = host {
+                let wid = h.video_hwnd as i64;
+                *u.win_video_host.borrow_mut() = Some(h);
+                MpvPlayer::new_with_wid(&cfg, wid)
+            } else {
+                MpvPlayer::new(&cfg)
+            };
+            match mpv_res {
+                Ok(p) => {
+                    *u.player.borrow_mut() = Some(p);
+                }
+                Err(e) => {
+                    eprintln!("SpinDeck libmpv D3D11 init error: {e}");
+                    show_toast(&u, &format!("Video engine error: {e}"));
+                    return;
                 }
             }
+            let pending = u.state.borrow_mut().pending_video_target.take();
+            if let Some((target, pcfg)) = pending {
+                if let Some(ref mpv) = *u.player.borrow() {
+                    mpv.load_target(&target, &pcfg);
+                }
+                sync_win_video_layers(&u);
+            }
         });
-        gl_area.add_controller(motion);
     }
+    #[cfg(windows)]
     {
         let u = ui.clone();
-        let click = GestureClick::new();
-        click.connect_pressed(move |_, n_press, x, y| {
-            let (menu_active, vw, vh) = {
-                let mut st = u.state.borrow_mut();
-                st.touch_osd();
-                (
-                    st.disc_menu_active,
-                    st.video_width as f64,
-                    st.video_height as f64,
-                )
-            };
-            if n_press == 2 && !menu_active {
-                toggle_fullscreen(&u.window);
-                return;
-            }
-            if menu_active {
-                let ww = u.gl_area.width() as f64;
-                let wh = u.gl_area.height() as f64;
-                if let Some((nx, ny)) = map_widget_to_video_norm(x, y, ww, wh, vw, vh) {
-                    if let Some(ref mpv) = *u.player.borrow() {
-                        mpv.discnav_mouse(true, nx, ny);
-                    }
-                }
-            } else if let Some(ref mpv) = *u.player.borrow() {
-                mpv.toggle_pause();
-                u.video_top_rev.set_reveal_child(true);
-                u.video_bot_rev.set_reveal_child(true);
-            }
+        window.connect_destroy(move |_| {
+            u.osd_window.close();
+            // Always destroy MpvPlayer before destroying the Win32 child HWND
+            u.player.borrow_mut().take();
+            u.win_video_host.borrow_mut().take();
         });
-        gl_area.add_controller(click);
+    }
+    #[cfg(windows)]
+    {
+        let u = ui.clone();
+        osd_window.connect_realize(move |_| {
+            sync_win_video_layers(&u);
+        });
+    }
+    #[cfg(windows)]
+    {
+        let u = ui.clone();
+        let osd_keys = EventControllerKey::new();
+        osd_keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        osd_keys.connect_key_pressed(move |_, key, _, mods| handle_key_press(&u, key, mods));
+        osd_window.add_controller(osd_keys);
+    }
+
+    // ---- Direct Mouse Navigation for DVD & Blu-ray Disc Menus ----
+    #[cfg(not(windows))]
+    attach_video_pointer_controllers(gl_area.upcast_ref::<gtk4::Widget>(), &ui);
+    #[cfg(windows)]
+    {
+        attach_video_pointer_controllers(video_viewport.upcast_ref::<gtk4::Widget>(), &ui);
+        attach_video_pointer_controllers(osd_hit_box.upcast_ref::<gtk4::Widget>(), &ui);
     }
 
     // ---- Wire Home & Navigation Buttons ----
@@ -1886,12 +1959,14 @@ pub fn build_app(
         let u = ui.clone();
         remote_close.connect_clicked(move |_| {
             u.remote_rev.set_reveal_child(false);
+            sync_win_video_layers(&u);
         });
     }
     {
         let u = ui.clone();
         tracks_close.connect_clicked(move |_| {
             u.tracks_rev.set_reveal_child(false);
+            sync_win_video_layers(&u);
         });
     }
 
@@ -2086,10 +2161,10 @@ pub fn build_app(
             };
             u.state.borrow_mut().config.accent_theme = theme.to_string();
             u.state.borrow().config.save();
-            apply_accent_theme(&u.window, theme);
+            apply_accent_theme(&u, theme);
         });
     }
-    apply_accent_theme(&ui.window, &ui.state.borrow().config.accent_theme);
+    apply_accent_theme(&ui, &ui.state.borrow().config.accent_theme);
     {
         let u = ui.clone();
         update_btn.connect_clicked(move |btn| {
@@ -2431,6 +2506,7 @@ fn handle_key_press(ui: &UiRefs, key: Key, mods: gtk4::gdk::ModifierType) -> gli
                     ui.tracks_rev.set_reveal_child(false);
                     ui.remote_rev.set_reveal_child(false);
                     gtk4::prelude::GtkWindowExt::set_focus(&ui.window, None::<&gtk4::Widget>);
+                    sync_win_video_layers(ui);
                     hide_cursor(ui);
                 }
                 return glib::Propagation::Stop;
@@ -2464,10 +2540,12 @@ fn handle_key_press(ui: &UiRefs, key: Key, mods: gtk4::gdk::ModifierType) -> gli
             Key::Escape => {
                 if tracks_open {
                     ui.tracks_rev.set_reveal_child(false);
+                    sync_win_video_layers(ui);
                     return glib::Propagation::Stop;
                 }
                 if remote_open {
                     ui.remote_rev.set_reveal_child(false);
+                    sync_win_video_layers(ui);
                     return glib::Propagation::Stop;
                 }
                 if menu_active {
@@ -2674,6 +2752,7 @@ fn show_video_osd(ui: &UiRefs, focus_play: bool) {
     ui.state.borrow_mut().touch_osd();
     ui.video_top_rev.set_reveal_child(true);
     ui.video_bot_rev.set_reveal_child(true);
+    sync_win_video_layers(ui);
     if focus_play {
         focus_video_play_btn(ui);
     }
@@ -2695,6 +2774,7 @@ fn toggle_video_osd(ui: &UiRefs) {
         ui.tracks_rev.set_reveal_child(false);
         ui.remote_rev.set_reveal_child(false);
         gtk4::prelude::GtkWindowExt::set_focus(&ui.window, None::<&gtk4::Widget>);
+        sync_win_video_layers(ui);
         hide_cursor(ui);
     }
 }
@@ -2712,6 +2792,7 @@ fn toggle_tracks_drawer(ui: &UiRefs) {
     }
     ui.tracks_rev.set_reveal_child(show);
     ui.state.borrow_mut().touch_osd();
+    sync_win_video_layers(ui);
     if show {
         ui.tracks_root_btn.grab_focus();
     }
@@ -2804,6 +2885,7 @@ fn navigate_to(ui: &UiRefs, screen: ActiveScreen) {
         ActiveScreen::FileBrowser => "filebrowser",
     };
     ui.stack.set_visible_child_name(name);
+    sync_win_video_layers(ui);
     if is_video {
         focus_video_play_btn(ui);
     } else if screen == ActiveScreen::Audio {
@@ -2997,13 +3079,14 @@ fn start_video_target(ui: &UiRefs, target: PlaybackTarget) {
         ui.remote_java_hint.set_visible(false);
     }
 
+    #[cfg(not(windows))]
     if ui.player.borrow().is_none() {
         show_toast(ui, "libmpv is unavailable");
         return;
     }
 
-    // Navigate to Video FIRST so GTK4 realizes the GLArea and initializes libmpv's render context
-    // before loadfile starts (libmpv requires mpv_render_context_create before VO initialization).
+    // Navigate to Video FIRST so GTK4 realizes the viewport/window and initializes libmpv
+    // before loadfile starts.
     navigate_to(ui, ActiveScreen::Video);
     // Hide the OSD 1 second after video playback starts
     ui.state.borrow_mut().touch_osd_for(Duration::from_secs(1));
@@ -3022,9 +3105,12 @@ fn start_video_target(ui: &UiRefs, target: PlaybackTarget) {
         if let Some(ref mpv) = *ui.player.borrow() {
             mpv.load_target(&target, &cfg);
         }
+        #[cfg(not(windows))]
         ui.gl_area.queue_render();
+        sync_win_video_layers(ui);
     } else {
         ui.state.borrow_mut().pending_video_target = Some((target.clone(), cfg.clone()));
+        #[cfg(not(windows))]
         ui.gl_area.realize();
     }
 
@@ -3070,6 +3156,8 @@ fn start_audio_queue(ui: &UiRefs, queue: Vec<QueueEntry>, index: usize, theme: D
 
     if let Some(ref mpv) = *ui.player.borrow() {
         mpv.load_target(&entry.target, &cfg);
+    } else {
+        ui.state.borrow_mut().pending_video_target = Some((entry.target.clone(), cfg.clone()));
     }
     let already_in_audio = ui.state.borrow().screen == ActiveScreen::Audio;
     refresh_audio_track_list(ui);
@@ -3423,6 +3511,7 @@ fn poll_player(ui: &UiRefs) {
             ui.video_top_rev.set_reveal_child(false);
             ui.video_bot_rev.set_reveal_child(false);
             gtk4::prelude::GtkWindowExt::set_focus(&ui.window, None::<&gtk4::Widget>);
+            sync_win_video_layers(ui);
             hide_cursor(ui);
         }
     } else if screen == ActiveScreen::Audio {
@@ -4368,8 +4457,19 @@ fn refresh_settings(ui: &UiRefs) {
     } else {
         "No controller connected (native evdev Steam Controller & gamepad auto-detect active)".to_string()
     };
+    let engine_str = if ui
+        .player
+        .borrow()
+        .as_ref()
+        .map(|m| m.is_native_wid())
+        .unwrap_or(false)
+    {
+        "libmpv (Native D3D11 + D3D11VA zero-copy) + libcdio"
+    } else {
+        "libmpv (OpenGL + native discnav) + libcdio"
+    };
     ui.settings_status_label.set_text(&format!(
-        "Engine: libmpv (OpenGL + native discnav) + libcdio\nOptical Drives: {drive_str}\nBlu-ray Menus: {bdj_str}\nControllers: {pad_str}\nTip: On Steam Controller, use Gamepad Mode so Start toggles OSD (Desktop Mode maps Start to Escape).\nConfig: {}",
+        "Engine: {engine_str}\nOptical Drives: {drive_str}\nBlu-ray Menus: {bdj_str}\nControllers: {pad_str}\nTip: On Steam Controller, use Gamepad Mode so Start toggles OSD (Desktop Mode maps Start to Escape).\nConfig: {}",
         AppConfig::config_path().to_string_lossy()
     ));
 }
@@ -4580,11 +4680,26 @@ fn show_toast(ui: &UiRefs, message: &str) {
     ui.toast_gen.set(gen);
     ui.toast_label.set_text(message);
     ui.toast_revealer.set_reveal_child(true);
+    #[cfg(windows)]
+    {
+        ui.video_toast_label.set_text(message);
+        ui.video_toast_revealer.set_reveal_child(true);
+        sync_win_video_layers(ui);
+    }
     let rev = ui.toast_revealer.clone();
+    #[cfg(windows)]
+    let v_rev = ui.video_toast_revealer.clone();
+    #[cfg(windows)]
+    let u_sync = ui.clone();
     let tg = ui.toast_gen.clone();
     glib::timeout_add_local_once(Duration::from_millis(2800), move || {
         if tg.get() == gen {
             rev.set_reveal_child(false);
+            #[cfg(windows)]
+            {
+                v_rev.set_reveal_child(false);
+                sync_win_video_layers(&u_sync);
+            }
         }
     });
 }
@@ -4677,7 +4792,11 @@ fn poll_gamepad(ui: &UiRefs) {
         }
 
         // Ignore controller input when SpinDeck is not the active focused window
-        if !ui.window.is_active() {
+        #[cfg(windows)]
+        let app_active = ui.window.is_active() || ui.osd_window.is_active();
+        #[cfg(not(windows))]
+        let app_active = ui.window.is_active();
+        if !app_active {
             continue;
         }
 
@@ -4731,6 +4850,7 @@ fn handle_gamepad_action(ui: &UiRefs, ev: GamepadEvent) {
                 GamepadEvent::Back | GamepadEvent::Select => {
                     ui.tracks_rev.set_reveal_child(false);
                     ui.remote_rev.set_reveal_child(false);
+                    sync_win_video_layers(ui);
                 }
                 GamepadEvent::Menu => toggle_video_osd(ui),
                 _ => {}
@@ -4792,7 +4912,8 @@ fn handle_gamepad_action(ui: &UiRefs, ev: GamepadEvent) {
             GamepadEvent::Accept => {
                 if osd_visible {
                     ui.state.borrow_mut().touch_osd();
-                    let focused_btn = gtk4::prelude::GtkWindowExt::focus(&ui.window)
+                    let focus_win = active_focus_window(ui);
+                    let focused_btn = gtk4::prelude::GtkWindowExt::focus(&focus_win)
                         .and_then(|w| w.downcast::<Button>().ok());
                     if let Some(btn) = focused_btn {
                         btn.emit_clicked();
@@ -5148,8 +5269,153 @@ fn focus_active_nav_tab(ui: &UiRefs) {
     target.grab_focus();
 }
 
+fn active_focus_window(ui: &UiRefs) -> gtk4::Window {
+    #[cfg(windows)]
+    if ui.state.borrow().screen == ActiveScreen::Video && ui.osd_window.is_visible() {
+        return ui.osd_window.clone();
+    }
+    ui.window.clone().upcast::<gtk4::Window>()
+}
+
+fn video_viewport_size(ui: &UiRefs) -> (f64, f64) {
+    #[cfg(not(windows))]
+    {
+        (ui.gl_area.width() as f64, ui.gl_area.height() as f64)
+    }
+    #[cfg(windows)]
+    {
+        let w = ui.video_viewport.width().max(ui.window.width()) as f64;
+        let h = ui.video_viewport.height().max(ui.window.height()) as f64;
+        (w, h)
+    }
+}
+
+fn attach_video_pointer_controllers(target: &gtk4::Widget, ui: &UiRefs) {
+    {
+        let u = ui.clone();
+        let motion = EventControllerMotion::new();
+        motion.connect_motion(move |_, x, y| {
+            let (moved, in_video, menu_active, vw, vh) = {
+                let mut st = u.state.borrow_mut();
+                let moved = match st.last_pointer_pos {
+                    Some((lx, ly)) => (x - lx).abs() >= 3.0 || (y - ly).abs() >= 3.0,
+                    None => {
+                        st.last_pointer_pos = Some((x, y));
+                        false
+                    }
+                };
+                if moved {
+                    st.last_pointer_pos = Some((x, y));
+                    st.touch_osd();
+                }
+                (
+                    moved,
+                    st.screen == ActiveScreen::Video,
+                    st.disc_menu_active,
+                    st.video_width as f64,
+                    st.video_height as f64,
+                )
+            };
+            if !moved {
+                return;
+            }
+            show_cursor(&u);
+            if in_video {
+                if menu_active {
+                    let (ww, wh) = video_viewport_size(&u);
+                    if let Some((nx, ny)) = map_widget_to_video_norm(x, y, ww, wh, vw, vh) {
+                        if let Some(ref mpv) = *u.player.borrow() {
+                            mpv.discnav_mouse(false, nx, ny);
+                        }
+                    }
+                } else {
+                    u.video_top_rev.set_reveal_child(true);
+                    u.video_bot_rev.set_reveal_child(true);
+                    sync_win_video_layers(&u);
+                }
+            }
+        });
+        target.add_controller(motion);
+    }
+    {
+        let u = ui.clone();
+        let click = GestureClick::new();
+        click.connect_pressed(move |_, n_press, x, y| {
+            let (menu_active, vw, vh) = {
+                let mut st = u.state.borrow_mut();
+                st.touch_osd();
+                (
+                    st.disc_menu_active,
+                    st.video_width as f64,
+                    st.video_height as f64,
+                )
+            };
+            if n_press == 2 && !menu_active {
+                toggle_fullscreen(&u.window);
+                return;
+            }
+            if menu_active {
+                let (ww, wh) = video_viewport_size(&u);
+                if let Some((nx, ny)) = map_widget_to_video_norm(x, y, ww, wh, vw, vh) {
+                    if let Some(ref mpv) = *u.player.borrow() {
+                        mpv.discnav_mouse(true, nx, ny);
+                    }
+                }
+            } else if let Some(ref mpv) = *u.player.borrow() {
+                mpv.toggle_pause();
+                u.video_top_rev.set_reveal_child(true);
+                u.video_bot_rev.set_reveal_child(true);
+                sync_win_video_layers(&u);
+            }
+        });
+        target.add_controller(click);
+    }
+}
+
+#[cfg(windows)]
+fn sync_win_video_layers(ui: &UiRefs) {
+    let (in_video, is_audio_item) = {
+        let st = ui.state.borrow();
+        let is_audio = st
+            .current_target
+            .as_ref()
+            .map(|t| t.is_audio_only)
+            .unwrap_or(false);
+        (st.screen == ActiveScreen::Video, is_audio)
+    };
+    let show_d3d11 = in_video && !is_audio_item;
+
+    let any_interactive_osd = in_video
+        && (ui.video_top_rev.reveals_child()
+            || ui.video_bot_rev.reveals_child()
+            || ui.tracks_rev.reveals_child()
+            || ui.remote_rev.reveals_child());
+    let toast_only = in_video && !any_interactive_osd && ui.video_toast_revealer.reveals_child();
+    let want_osd = any_interactive_osd || toast_only;
+
+    if want_osd && !ui.osd_window.is_visible() {
+        ui.osd_window.set_visible(true);
+    }
+    let osd_hwnd = crate::win_video::hwnd_from_native(&ui.osd_window).unwrap_or(0);
+
+    if let Ok(mut host_opt) = ui.win_video_host.try_borrow_mut() {
+        if let Some(ref mut host) = *host_opt {
+            host.sync_video(show_d3d11);
+            host.sync_osd(osd_hwnd, want_osd, toast_only);
+        }
+    }
+
+    if !want_osd && ui.osd_window.is_visible() {
+        ui.osd_window.set_visible(false);
+    }
+}
+
+#[cfg(not(windows))]
+fn sync_win_video_layers(_ui: &UiRefs) {}
+
 fn move_ui_focus(ui: &UiRefs, dir: PadDir) {
-    let before = gtk4::prelude::GtkWindowExt::focus(&ui.window);
+    let focus_win = active_focus_window(ui);
+    let before = gtk4::prelude::GtkWindowExt::focus(&focus_win);
     if ui.state.borrow().screen == ActiveScreen::FileBrowser {
         if let Some(ref w) = before {
             if ui.file_browser.is_in_grid(w) && ui.file_browser.move_grid_focus(w, dir) {
@@ -5168,8 +5434,8 @@ fn move_ui_focus(ui: &UiRefs, dir: PadDir) {
         PadDir::Left => gtk4::DirectionType::Left,
         PadDir::Right => gtk4::DirectionType::Right,
     };
-    let moved = ui.window.child_focus(gtk_dir);
-    let after = gtk4::prelude::GtkWindowExt::focus(&ui.window);
+    let moved = focus_win.child_focus(gtk_dir);
+    let after = gtk4::prelude::GtkWindowExt::focus(&focus_win);
     let stuck = !moved || before == after;
 
     if stuck && ui.state.borrow().screen == ActiveScreen::FileBrowser {
@@ -5192,17 +5458,34 @@ fn move_ui_focus(ui: &UiRefs, dir: PadDir) {
     // If pressing Up from outside the top bar can't move any higher (e.g. top row
     // of Library cards, Search box, + Add Folder, or Settings), jump straight to
     // the active top navigation tab so users never get trapped below it.
-    if dir == PadDir::Up && !in_topbar && stuck {
+    if dir == PadDir::Up
+        && !in_topbar
+        && stuck
+        && ui.state.borrow().screen != ActiveScreen::Video
+    {
         focus_active_nav_tab(ui);
     }
 }
 
-fn apply_accent_theme(window: &ApplicationWindow, theme: &str) {
-    window.remove_css_class("theme-amber");
-    window.remove_css_class("theme-emerald");
+fn apply_accent_theme(ui: &UiRefs, theme: &str) {
+    ui.window.remove_css_class("theme-amber");
+    ui.window.remove_css_class("theme-emerald");
+    #[cfg(windows)]
+    {
+        ui.osd_window.remove_css_class("theme-amber");
+        ui.osd_window.remove_css_class("theme-emerald");
+    }
     match theme {
-        "amber" => window.add_css_class("theme-amber"),
-        "emerald" => window.add_css_class("theme-emerald"),
+        "amber" => {
+            ui.window.add_css_class("theme-amber");
+            #[cfg(windows)]
+            ui.osd_window.add_css_class("theme-amber");
+        }
+        "emerald" => {
+            ui.window.add_css_class("theme-emerald");
+            #[cfg(windows)]
+            ui.osd_window.add_css_class("theme-emerald");
+        }
         _ => {}
     }
 }
@@ -5210,18 +5493,33 @@ fn apply_accent_theme(window: &ApplicationWindow, theme: &str) {
 fn hide_cursor(ui: &UiRefs) {
     ui.window.add_css_class("cursor-hidden");
     ui.window.set_cursor_from_name(Some("none"));
+    #[cfg(not(windows))]
     ui.gl_area.set_cursor_from_name(Some("none"));
+    #[cfg(windows)]
+    {
+        ui.video_viewport.set_cursor_from_name(Some("none"));
+        ui.osd_window.add_css_class("cursor-hidden");
+        ui.osd_window.set_cursor_from_name(Some("none"));
+    }
 }
 
 fn show_cursor(ui: &UiRefs) {
     ui.last_input_gamepad.set(false);
     ui.window.remove_css_class("cursor-hidden");
     ui.window.set_cursor_from_name(None);
+    #[cfg(not(windows))]
     ui.gl_area.set_cursor_from_name(None);
+    #[cfg(windows)]
+    {
+        ui.video_viewport.set_cursor_from_name(None);
+        ui.osd_window.remove_css_class("cursor-hidden");
+        ui.osd_window.set_cursor_from_name(None);
+    }
 }
 
 fn activate_focused_widget(ui: &UiRefs) {
-    if let Some(w) = gtk4::prelude::GtkWindowExt::focus(&ui.window) {
+    let focus_win = active_focus_window(ui);
+    if let Some(w) = gtk4::prelude::GtkWindowExt::focus(&focus_win) {
         if let Some(btn) = w.downcast_ref::<Button>() {
             btn.emit_clicked();
         } else if let Some(child) = w.downcast_ref::<gtk4::FlowBoxChild>() {

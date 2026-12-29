@@ -8,6 +8,8 @@ mod thumbnails;
 mod ui;
 mod updater;
 mod visualizer;
+#[cfg(windows)]
+mod win_video;
 
 use gtk4::prelude::*;
 use gtk4::Application;
