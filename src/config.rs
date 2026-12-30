@@ -112,6 +112,7 @@ impl AppConfig {
             Err(_) => Self::default(),
         };
         cfg.dedupe_folders();
+        cfg.sanitize_paths();
         cfg
     }
 
@@ -129,7 +130,8 @@ impl AppConfig {
         fs::write(path, json)
     }
 
-    pub fn add_recent(&mut self, item: RecentItem) {
+    pub fn add_recent(&mut self, mut item: RecentItem) {
+        item.path = strip_windows_verbatim_prefix(&item.path);
         self.recents.retain(|r| r.path != item.path);
         self.recents.insert(0, item);
         self.recents.truncate(12);
@@ -170,28 +172,84 @@ impl AppConfig {
         self.folders = out;
     }
 
+    pub fn sanitize_paths(&mut self) {
+        let mut seen_recents = Vec::new();
+        self.recents.retain_mut(|r| {
+            r.path = strip_windows_verbatim_prefix(&r.path);
+            if seen_recents.contains(&r.path) {
+                false
+            } else {
+                seen_recents.push(r.path.clone());
+                true
+            }
+        });
+
+        let mut seen_single = Vec::new();
+        self.single_files.retain_mut(|p| {
+            *p = normalize_folder_path(p);
+            if seen_single.contains(p) {
+                false
+            } else {
+                seen_single.push(p.clone());
+                true
+            }
+        });
+
+        let mut seen_hidden = Vec::new();
+        self.hidden_items.retain_mut(|p| {
+            *p = strip_windows_verbatim_prefix(p);
+            if seen_hidden.contains(p) {
+                false
+            } else {
+                seen_hidden.push(p.clone());
+                true
+            }
+        });
+
+        for pl in &mut self.playlists {
+            for p in &mut pl.paths {
+                *p = strip_windows_verbatim_prefix(p);
+            }
+        }
+
+        let old_resumes = std::mem::take(&mut self.resume_positions);
+        for (k, v) in old_resumes {
+            let clean = strip_windows_verbatim_prefix(&k);
+            self.resume_positions.entry(clean).or_insert(v);
+        }
+    }
+
     pub fn set_resume(&mut self, key: &str, position: f64, duration: f64) {
-        if key.is_empty() || duration <= 60.0 {
+        let clean = strip_windows_verbatim_prefix(key);
+        if clean.is_empty() || duration <= 60.0 {
             return;
         }
         if position < 15.0 || position >= duration * 0.95 {
-            self.resume_positions.remove(key);
+            self.resume_positions.remove(&clean);
         } else {
-            self.resume_positions.insert(key.to_string(), position);
+            self.resume_positions.insert(clean, position);
         }
     }
 
     pub fn resume_for(&self, key: &str) -> Option<f64> {
-        self.resume_positions.get(key).copied().filter(|&p| p >= 15.0)
+        let clean = strip_windows_verbatim_prefix(key);
+        self.resume_positions
+            .get(&clean)
+            .copied()
+            .filter(|&p| p >= 15.0)
     }
 
     pub fn add_playlist(&mut self, name: String, paths: Vec<String>, is_audio: bool) {
-        if paths.is_empty() {
+        let clean_paths: Vec<String> = paths
+            .into_iter()
+            .map(|p| strip_windows_verbatim_prefix(&p))
+            .collect();
+        if clean_paths.is_empty() {
             return;
         }
         self.playlists.push(Playlist {
             name,
-            paths,
+            paths: clean_paths,
             is_audio,
         });
     }
@@ -203,8 +261,9 @@ impl AppConfig {
     }
 
     pub fn hide_item(&mut self, path: &str) {
-        if !self.hidden_items.iter().any(|p| p == path) {
-            self.hidden_items.push(path.to_string());
+        let clean = strip_windows_verbatim_prefix(path);
+        if !self.hidden_items.iter().any(|p| p == &clean) {
+            self.hidden_items.push(clean);
         }
     }
 
@@ -221,16 +280,30 @@ impl AppConfig {
     }
 }
 
-fn normalize_folder_path(path: &str) -> String {
-    let trimmed = path.trim_end_matches('/');
-    let base = if trimmed.is_empty() && path.starts_with('/') {
-        "/"
+pub fn strip_windows_verbatim_prefix(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
+        rest.to_string()
     } else {
-        trimmed
+        path.to_string()
+    }
+}
+
+fn normalize_folder_path(path: &str) -> String {
+    let clean = strip_windows_verbatim_prefix(path);
+    let trimmed = clean.trim_end_matches(|c| c == '/' || c == '\\');
+    let base = if trimmed.is_empty() && clean.starts_with('/') {
+        "/".to_string()
+    } else if trimmed.len() == 2 && trimmed.as_bytes()[1] == b':' {
+        format!("{trimmed}\\")
+    } else {
+        trimmed.to_string()
     };
-    fs::canonicalize(base)
+    let resolved = fs::canonicalize(&base)
         .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|_| base.to_string())
+        .unwrap_or(base);
+    strip_windows_verbatim_prefix(&resolved)
 }
 
 #[cfg(test)]
@@ -273,6 +346,19 @@ mod tests {
         assert!(cfg.add_folder("/tmp/my_media".into()));
         assert!(!cfg.add_folder("/tmp/my_media/".into()));
         assert_eq!(cfg.folders.len(), 1);
+    }
+
+    #[test]
+    fn strips_windows_verbatim_prefixes() {
+        assert_eq!(
+            strip_windows_verbatim_prefix(r"\\?\C:\Users\monta\Videos\VideoDownloader"),
+            r"C:\Users\monta\Videos\VideoDownloader"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(r"\\?\UNC\nas\media\Movies"),
+            r"\\nas\media\Movies"
+        );
+        assert_eq!(normalize_folder_path(r"\\?\C:\"), r"C:\");
     }
 
     #[test]

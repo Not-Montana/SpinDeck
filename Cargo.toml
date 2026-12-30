@@ -1,6 +1,6 @@
 [package]
 name = "spindeck"
-version = "0.1.12"
+version = "0.1.13"
 edition = "2021"
 description = "TV-style optical disc and media player for Linux with interactive DVD/Blu-ray disc menus"
 

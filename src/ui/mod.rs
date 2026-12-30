@@ -4504,6 +4504,8 @@ fn refresh_settings(ui: &UiRefs) {
         format!("{tag}: {}", pad_st.devices.join(", "))
     } else if pad_st.permission_denied {
         "Permission denied on /dev/input/event* (install steam-devices or add user to input group)".to_string()
+    } else if cfg!(windows) {
+        "No controller connected (XInput gamepad auto-detect active)".to_string()
     } else {
         "No controller connected (native evdev Steam Controller & gamepad auto-detect active)".to_string()
     };
