@@ -1232,9 +1232,7 @@ pub fn build_app(
         "Region 8 (International)",
     ]);
     let dvd_dd = DropDown::new(Some(dvd_regions), None::<gtk4::Expression>);
-    dvd_dd.add_css_class("tv-dropdown");
-    dvd_dd.set_size_request(spx(260, initial_scale), -1);
-    dvd_dd.set_valign(Align::Center);
+    style_tv_dropdown(&dvd_dd, spx(260, initial_scale));
     let cur_dvd_idx = match state.borrow().config.dvd_region.as_str() {
         "1" => 1,
         "2" => 2,
@@ -1261,9 +1259,7 @@ pub fn build_app(
         "Region C (Asia / RU)",
     ]);
     let bd_dd = DropDown::new(Some(bd_regions), None::<gtk4::Expression>);
-    bd_dd.add_css_class("tv-dropdown");
-    bd_dd.set_size_request(spx(260, initial_scale), -1);
-    bd_dd.set_valign(Align::Center);
+    style_tv_dropdown(&bd_dd, spx(260, initial_scale));
     let cur_bd_idx = match state.borrow().config.bluray_region.as_str() {
         "a" => 1,
         "b" => 2,
@@ -1292,9 +1288,7 @@ pub fn build_app(
     ];
     let hw_opts = StringList::new(&hw_labels);
     let hw_dd = DropDown::new(Some(hw_opts), None::<gtk4::Expression>);
-    hw_dd.add_css_class("tv-dropdown");
-    hw_dd.set_size_request(spx(260, initial_scale), -1);
-    hw_dd.set_valign(Align::Center);
+    style_tv_dropdown(&hw_dd, spx(260, initial_scale));
     hw_dd.set_selected(match state.borrow().config.hwdec.as_str() {
         "auto-copy" => 1,
         "no" => 2,
@@ -1373,9 +1367,7 @@ pub fn build_app(
     // Accent theme
     let accent_opts = StringList::new(&["Cyan Midnight", "Warm Amber", "Retro Emerald"]);
     let accent_dd = DropDown::new(Some(accent_opts), None::<gtk4::Expression>);
-    accent_dd.add_css_class("tv-dropdown");
-    accent_dd.set_size_request(spx(260, initial_scale), -1);
-    accent_dd.set_valign(Align::Center);
+    style_tv_dropdown(&accent_dd, spx(260, initial_scale));
     accent_dd.set_selected(match state.borrow().config.accent_theme.as_str() {
         "amber" => 1,
         "emerald" => 2,
@@ -4789,6 +4781,20 @@ fn make_osd_btn(label: &str, accent: bool) -> Button {
     btn
 }
 
+fn style_tv_dropdown(dd: &DropDown, width: i32) {
+    dd.add_css_class("tv-dropdown");
+    dd.set_size_request(width, -1);
+    dd.set_valign(Align::Center);
+    // Disable popover arrow so Win32 Vulkan popups have zero black arrow/shadow margin.
+    let mut child = dd.first_child();
+    while let Some(c) = child {
+        if let Ok(pop) = c.clone().downcast::<gtk4::Popover>() {
+            pop.set_has_arrow(false);
+        }
+        child = c.next_sibling();
+    }
+}
+
 fn make_settings_row(title: &str, desc: &str, control: &impl IsA<gtk4::Widget>) -> GtkBox {
     let row = GtkBox::new(Orientation::Horizontal, 24);
     row.add_css_class("settings-row");
@@ -5084,10 +5090,6 @@ fn show_update_prompt(
 
     let card = GtkBox::new(Orientation::Vertical, spx(16, scale));
     card.add_css_class("remote-drawer");
-    card.set_margin_top(spx(6, scale));
-    card.set_margin_bottom(spx(6, scale));
-    card.set_margin_start(spx(6, scale));
-    card.set_margin_end(spx(6, scale));
 
     let title = Label::new(Some(&format!("Update Available: {latest}")));
     title.add_css_class("video-title-osd");
@@ -5201,10 +5203,6 @@ fn show_exit_prompt(ui: &UiRefs) {
 
     let card = GtkBox::new(Orientation::Vertical, spx(16, scale));
     card.add_css_class("remote-drawer");
-    card.set_margin_top(spx(6, scale));
-    card.set_margin_bottom(spx(6, scale));
-    card.set_margin_start(spx(6, scale));
-    card.set_margin_end(spx(6, scale));
 
     let title = Label::new(Some("Quit SpinDeck?"));
     title.add_css_class("video-title-osd");
