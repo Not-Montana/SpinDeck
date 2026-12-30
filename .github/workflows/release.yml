@@ -63,6 +63,7 @@ jobs:
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-gtk4
             mingw-w64-ucrt-x86_64-mpv
+            mingw-w64-ucrt-x86_64-ffmpeg
             mingw-w64-ucrt-x86_64-libcdio
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -83,14 +84,18 @@ jobs:
           # Bundle ffmpeg & ffprobe for instant local video/disc/album-art thumbnails
           # (their shared avcodec/avformat/swscale DLLs are already required by libmpv)
           for tool in ffmpeg.exe ffprobe.exe; do
-            [[ -f "$MINGW_PREFIX/bin/$tool" ]] && cp "$MINGW_PREFIX/bin/$tool" "$OUT/"
+            if [[ -f "$MINGW_PREFIX/bin/$tool" ]]; then
+              cp "$MINGW_PREFIX/bin/$tool" "$OUT/"
+            fi
           done
           # Fast non-recursive BFS DLL bundler using static PE import tables (never hangs)
           BIN="$MINGW_PREFIX/bin"
           declare -A seen
           queue=("$OUT/spindeck.exe")
           for tool in ffmpeg.exe ffprobe.exe; do
-            [[ -f "$OUT/$tool" ]] && queue+=("$OUT/$tool")
+            if [[ -f "$OUT/$tool" ]]; then
+              queue+=("$OUT/$tool")
+            fi
           done
           while IFS= read -r -d '' mod; do
             queue+=("$mod")
@@ -142,6 +147,7 @@ jobs:
             mingw-w64-clang-aarch64-pkgconf
             mingw-w64-clang-aarch64-gtk4
             mingw-w64-clang-aarch64-mpv
+            mingw-w64-clang-aarch64-ffmpeg
             mingw-w64-clang-aarch64-libcdio
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -161,7 +167,9 @@ jobs:
           cp packaging/install-spindeck.ps1 "$OUT/"
           # Bundle ffmpeg & ffprobe for instant local video/disc/album-art thumbnails
           for tool in ffmpeg.exe ffprobe.exe; do
-            [[ -f "$MINGW_PREFIX/bin/$tool" ]] && cp "$MINGW_PREFIX/bin/$tool" "$OUT/"
+            if [[ -f "$MINGW_PREFIX/bin/$tool" ]]; then
+              cp "$MINGW_PREFIX/bin/$tool" "$OUT/"
+            fi
           done
           # Fast non-recursive BFS DLL bundler using static PE import tables (never hangs)
           BIN="$MINGW_PREFIX/bin"
@@ -173,10 +181,14 @@ jobs:
           declare -A seen
           queue=("$OUT/spindeck.exe")
           for tool in ffmpeg.exe ffprobe.exe; do
-            [[ -f "$OUT/$tool" ]] && queue+=("$OUT/$tool")
+            if [[ -f "$OUT/$tool" ]]; then
+              queue+=("$OUT/$tool")
+            fi
           done
           for seeded in "$OUT"/*.dll; do
-            [[ -f "$seeded" ]] && queue+=("$seeded")
+            if [[ -f "$seeded" ]]; then
+              queue+=("$seeded")
+            fi
           done
           while IFS= read -r -d '' mod; do
             queue+=("$mod")
