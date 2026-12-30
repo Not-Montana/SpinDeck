@@ -1,12 +1,41 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::UNIX_EPOCH;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Creates a child `Command` that resolves bundled companion executables next to
+/// `spindeck.exe` first on Windows (e.g. `ffmpeg.exe`, `ffprobe.exe`) and suppresses
+/// console window flashes.
+fn tool_cmd(program: &str) -> Command {
+    #[cfg(windows)]
+    {
+        let mut cmd = if let Some(bundled) = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join(format!("{program}.exe"))))
+            .filter(|p| p.is_file())
+        {
+            Command::new(bundled)
+        } else {
+            Command::new(program)
+        };
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd
+    }
+    #[cfg(not(windows))]
+    {
+        Command::new(program)
+    }
+}
 
 const THUMB_WIDTH: u32 = 512;
 const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp"];
@@ -152,7 +181,7 @@ pub fn cache_key_for_path(path: &Path) -> String {
         }
     };
 
-    feed(&mut hash, b"v2:");
+    feed(&mut hash, b"v3:");
     feed(&mut hash, path.to_string_lossy().as_bytes());
     if let Ok(meta) = fs::metadata(path) {
         feed(&mut hash, b"|");
@@ -266,7 +295,7 @@ fn generate_thumbnail_to(path: &Path, out_jpg: &Path, cache_dir: &Path) -> bool 
             std::process::id(),
             cache_key_for_path(path)
         ));
-        let dumped = Command::new("metaflac")
+        let dumped = tool_cmd("metaflac")
             .args([
                 "--export-picture-to",
                 &tmp_flac.to_string_lossy(),
@@ -457,7 +486,7 @@ struct ArchiveEntry {
 }
 
 fn list_iso_entries(iso_path: &Path) -> Vec<ArchiveEntry> {
-    if let Ok(output) = Command::new("bsdtar")
+    if let Ok(output) = tool_cmd("bsdtar")
         .args(["-tvf", &iso_path.to_string_lossy()])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -473,7 +502,7 @@ fn list_iso_entries(iso_path: &Path) -> Vec<ArchiveEntry> {
     }
 
     // Fallback for UDF 2.50 / Blu-ray ISOs that bsdtar can't parse.
-    if let Ok(output) = Command::new("7z")
+    if let Ok(output) = tool_cmd("7z")
         .args(["l", "-slt", &iso_path.to_string_lossy()])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -612,7 +641,7 @@ fn read_iso_entry_prefix(
     max_bytes: usize,
 ) -> bool {
     let try_cmd = |program: &str, args: &[&str]| -> bool {
-        let Ok(mut child) = Command::new(program)
+        let Ok(mut child) = tool_cmd(program)
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -693,7 +722,7 @@ fn extract_iso_video_keyframe(iso_path: &Path, out_jpg: &Path, cache_dir: &Path)
 }
 
 fn find_attached_pic_stream(path: &Path) -> Option<usize> {
-    let output = Command::new("ffprobe")
+    let output = tool_cmd("ffprobe")
         .args([
             "-v",
             "error",
@@ -727,7 +756,7 @@ fn parse_attached_pic_index(csv: &str) -> Option<usize> {
 }
 
 fn find_image_attachment_stream(path: &Path) -> Option<usize> {
-    let output = Command::new("ffprobe")
+    let output = tool_cmd("ffprobe")
         .args([
             "-v",
             "error",
@@ -778,7 +807,7 @@ fn parse_image_attachment_index(csv: &str) -> Option<usize> {
 
 fn transcode_image_to_jpg(src: &Path, out_jpg: &Path) -> bool {
     let filter = format!("scale={THUMB_WIDTH}:-2:force_original_aspect_ratio=decrease");
-    Command::new("ffmpeg")
+    tool_cmd("ffmpeg")
         .args([
             "-nostdin",
             "-loglevel",
@@ -805,7 +834,7 @@ fn transcode_image_to_jpg(src: &Path, out_jpg: &Path) -> bool {
 fn extract_stream_as_jpg(path: &Path, stream_index: usize, out_jpg: &Path) -> bool {
     let map_arg = format!("0:{stream_index}");
     let filter = format!("scale={THUMB_WIDTH}:-2:force_original_aspect_ratio=decrease");
-    Command::new("ffmpeg")
+    tool_cmd("ffmpeg")
         .args([
             "-nostdin",
             "-loglevel",
@@ -833,7 +862,7 @@ fn extract_stream_as_jpg(path: &Path, stream_index: usize, out_jpg: &Path) -> bo
 
 fn dump_attachment_stream(path: &Path, stream_index: usize, out_file: &Path) -> bool {
     let dump_arg = format!("-dump_attachment:{stream_index}");
-    let _ = Command::new("ffmpeg")
+    let _ = tool_cmd("ffmpeg")
         .args([
             "-nostdin",
             "-loglevel",
@@ -852,7 +881,7 @@ fn dump_attachment_stream(path: &Path, stream_index: usize, out_file: &Path) -> 
 }
 
 fn probe_duration_secs(path: &Path) -> Option<f64> {
-    let output = Command::new("ffprobe")
+    let output = tool_cmd("ffprobe")
         .args([
             "-v",
             "error",
@@ -889,7 +918,7 @@ fn extract_video_keyframe(path: &Path, out_jpg: &Path) -> bool {
     let seek_str = format!("{seek:.2}");
     let rich_filter = format!("thumbnail=n=60,scale={THUMB_WIDTH}:-2:force_original_aspect_ratio=decrease");
 
-    let ok = Command::new("ffmpeg")
+    let ok = tool_cmd("ffmpeg")
         .args([
             "-nostdin",
             "-loglevel",
@@ -920,7 +949,7 @@ fn extract_video_keyframe(path: &Path, out_jpg: &Path) -> bool {
 
     // Fallback: simple single frame grab at start without thumbnail filter (for very short clips).
     let simple_filter = format!("scale={THUMB_WIDTH}:-2:force_original_aspect_ratio=decrease");
-    Command::new("ffmpeg")
+    tool_cmd("ffmpeg")
         .args([
             "-nostdin",
             "-loglevel",

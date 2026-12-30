@@ -12,7 +12,10 @@ Write-Host "==> Installing SpinDeck to $InstallDir ..."
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 Copy-Item -Force (Join-Path $ScriptDir "spindeck.exe") $ExePath
 
-# Copy bundled DLLs and GTK4 runtime folders if present
+# Copy bundled companion tools (ffmpeg/ffprobe), DLLs, and GTK4 runtime folders if present
+Get-ChildItem -Path $ScriptDir -Filter "*.exe" -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne "spindeck.exe" } | ForEach-Object {
+    Copy-Item -Force $_.FullName (Join-Path $InstallDir $_.Name)
+}
 Get-ChildItem -Path $ScriptDir -Filter "*.dll" -ErrorAction SilentlyContinue | ForEach-Object {
     Copy-Item -Force $_.FullName (Join-Path $InstallDir $_.Name)
 }

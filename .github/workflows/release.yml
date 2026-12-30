@@ -80,10 +80,18 @@ jobs:
           cp target/x86_64-pc-windows-gnu/release/spindeck.exe "$OUT/"
           cp assets/spindeck-darkmode.ico assets/spindeck-lightmode.ico "$OUT/"
           cp packaging/install-spindeck.ps1 "$OUT/"
+          # Bundle ffmpeg & ffprobe for instant local video/disc/album-art thumbnails
+          # (their shared avcodec/avformat/swscale DLLs are already required by libmpv)
+          for tool in ffmpeg.exe ffprobe.exe; do
+            [[ -f "$MINGW_PREFIX/bin/$tool" ]] && cp "$MINGW_PREFIX/bin/$tool" "$OUT/"
+          done
           # Fast non-recursive BFS DLL bundler using static PE import tables (never hangs)
           BIN="$MINGW_PREFIX/bin"
           declare -A seen
           queue=("$OUT/spindeck.exe")
+          for tool in ffmpeg.exe ffprobe.exe; do
+            [[ -f "$OUT/$tool" ]] && queue+=("$OUT/$tool")
+          done
           while IFS= read -r -d '' mod; do
             queue+=("$mod")
           done < <(find "$MINGW_PREFIX/lib/gdk-pixbuf-2.0" -name '*.dll' -print0 2>/dev/null)
@@ -151,6 +159,10 @@ jobs:
           cp target/aarch64-pc-windows-gnullvm/release/spindeck.exe "$OUT/"
           cp assets/spindeck-darkmode.ico assets/spindeck-lightmode.ico "$OUT/"
           cp packaging/install-spindeck.ps1 "$OUT/"
+          # Bundle ffmpeg & ffprobe for instant local video/disc/album-art thumbnails
+          for tool in ffmpeg.exe ffprobe.exe; do
+            [[ -f "$MINGW_PREFIX/bin/$tool" ]] && cp "$MINGW_PREFIX/bin/$tool" "$OUT/"
+          done
           # Fast non-recursive BFS DLL bundler using static PE import tables (never hangs)
           BIN="$MINGW_PREFIX/bin"
           OBJDUMP="$(command -v llvm-objdump || command -v objdump)"
@@ -160,6 +172,9 @@ jobs:
           done
           declare -A seen
           queue=("$OUT/spindeck.exe")
+          for tool in ffmpeg.exe ffprobe.exe; do
+            [[ -f "$OUT/$tool" ]] && queue+=("$OUT/$tool")
+          done
           for seeded in "$OUT"/*.dll; do
             [[ -f "$seeded" ]] && queue+=("$seeded")
           done
