@@ -422,7 +422,7 @@ dropdown.tv-dropdown popover > contents {
     background: #0a1226;
     background-color: #0a1226;
     border: 2px solid rgba(45, 229, 255, 0.50);
-    border-radius: 0px;
+    border-radius: 16px;
     margin: 0px;
     padding: 6px;
     color: #f4f7ff;
@@ -556,7 +556,7 @@ button.osd-btn-accent {
 window.exit-dialog .remote-drawer {
     background: #091024;
     border: 2px solid rgba(45, 229, 255, 0.45);
-    border-radius: 0px;
+    border-radius: 26px;
     box-shadow: none;
 }
 

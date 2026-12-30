@@ -131,7 +131,7 @@ fn resolve_gdk_get_handle() -> Option<GdkWin32SurfaceGetHandleFn> {
     })
 }
 
-/// Extracts the underlying Win32 `HWND` from any realized `GtkNative` (`GtkWindow`).
+/// Extracts the underlying Win32 `HWND` from any realized `GtkNative` (`GtkWindow` / `GtkPopover`).
 pub fn hwnd_from_native(native: &impl IsA<gtk4::Native>) -> Option<isize> {
     let surface = native.surface()?;
     let get_handle = resolve_gdk_get_handle()?;
@@ -141,6 +141,34 @@ pub fn hwnd_from_native(native: &impl IsA<gtk4::Native>) -> Option<isize> {
         Some(hwnd)
     } else {
         None
+    }
+}
+
+/// Clips a realized Win32 `GtkWindow` or `GtkPopover` HWND to exact rounded corners
+/// matching its CSS `border-radius` (in logical px) so Windows Vulkan popups show
+/// crisp rounded corners with zero opaque black corner triangles.
+pub fn clip_native_rounded(
+    native: &(impl IsA<gtk4::Native> + IsA<gtk4::Widget>),
+    radius_logical_px: i32,
+) {
+    let Some(hwnd) = hwnd_from_native(native) else {
+        return;
+    };
+    let Some(bounds) = client_screen_bounds(hwnd) else {
+        return;
+    };
+    if bounds.w < 4 || bounds.h < 4 {
+        return;
+    }
+    let scale = native.scale_factor().max(1);
+    let diam = (radius_logical_px.max(1) * scale * 2)
+        .min(bounds.w)
+        .min(bounds.h);
+    unsafe {
+        let rgn = CreateRoundRectRgn(0, 0, bounds.w + 1, bounds.h + 1, diam, diam);
+        if rgn != 0 && SetWindowRgn(hwnd, rgn, 1) == 0 {
+            DeleteObject(rgn);
+        }
     }
 }
 

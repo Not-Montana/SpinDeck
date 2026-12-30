@@ -1232,7 +1232,7 @@ pub fn build_app(
         "Region 8 (International)",
     ]);
     let dvd_dd = DropDown::new(Some(dvd_regions), None::<gtk4::Expression>);
-    style_tv_dropdown(&dvd_dd, spx(260, initial_scale));
+    style_tv_dropdown(&dvd_dd, spx(260, initial_scale), &ui_scale);
     let cur_dvd_idx = match state.borrow().config.dvd_region.as_str() {
         "1" => 1,
         "2" => 2,
@@ -1259,7 +1259,7 @@ pub fn build_app(
         "Region C (Asia / RU)",
     ]);
     let bd_dd = DropDown::new(Some(bd_regions), None::<gtk4::Expression>);
-    style_tv_dropdown(&bd_dd, spx(260, initial_scale));
+    style_tv_dropdown(&bd_dd, spx(260, initial_scale), &ui_scale);
     let cur_bd_idx = match state.borrow().config.bluray_region.as_str() {
         "a" => 1,
         "b" => 2,
@@ -1288,7 +1288,7 @@ pub fn build_app(
     ];
     let hw_opts = StringList::new(&hw_labels);
     let hw_dd = DropDown::new(Some(hw_opts), None::<gtk4::Expression>);
-    style_tv_dropdown(&hw_dd, spx(260, initial_scale));
+    style_tv_dropdown(&hw_dd, spx(260, initial_scale), &ui_scale);
     hw_dd.set_selected(match state.borrow().config.hwdec.as_str() {
         "auto-copy" => 1,
         "no" => 2,
@@ -1367,7 +1367,7 @@ pub fn build_app(
     // Accent theme
     let accent_opts = StringList::new(&["Cyan Midnight", "Warm Amber", "Retro Emerald"]);
     let accent_dd = DropDown::new(Some(accent_opts), None::<gtk4::Expression>);
-    style_tv_dropdown(&accent_dd, spx(260, initial_scale));
+    style_tv_dropdown(&accent_dd, spx(260, initial_scale), &ui_scale);
     accent_dd.set_selected(match state.borrow().config.accent_theme.as_str() {
         "amber" => 1,
         "emerald" => 2,
@@ -4781,15 +4781,29 @@ fn make_osd_btn(label: &str, accent: bool) -> Button {
     btn
 }
 
-fn style_tv_dropdown(dd: &DropDown, width: i32) {
+fn style_tv_dropdown(dd: &DropDown, width: i32, _ui_scale: &Rc<Cell<f64>>) {
     dd.add_css_class("tv-dropdown");
     dd.set_size_request(width, -1);
     dd.set_valign(Align::Center);
-    // Disable popover arrow so Win32 Vulkan popups have zero black arrow/shadow margin.
+    // Disable popover arrow and clip the Win32 HWND to exact rounded corners (16px)
+    // so Windows Vulkan popups stay rounded with zero black shadow/corner artifacts.
     let mut child = dd.first_child();
     while let Some(c) = child {
         if let Ok(pop) = c.clone().downcast::<gtk4::Popover>() {
             pop.set_has_arrow(false);
+            #[cfg(windows)]
+            {
+                let sc = _ui_scale.clone();
+                let last_geom = Cell::new((0i32, 0i32, 0i32));
+                pop.add_tick_callback(move |p, _| {
+                    let key = (p.width(), p.height(), p.scale_factor());
+                    if key.0 > 0 && key.1 > 0 && last_geom.get() != key {
+                        last_geom.set(key);
+                        crate::win_video::clip_native_rounded(p, spx(16, sc.get()));
+                    }
+                    glib::ControlFlow::Continue
+                });
+            }
         }
         child = c.next_sibling();
     }
@@ -5186,6 +5200,20 @@ fn show_update_prompt(
         dialog.add_controller(keys);
     }
 
+    #[cfg(windows)]
+    {
+        let rad = spx(26, scale);
+        let last_geom = Cell::new((0i32, 0i32, 0i32));
+        dialog.add_tick_callback(move |d, _| {
+            let key = (d.width(), d.height(), d.scale_factor());
+            if key.0 > 0 && key.1 > 0 && last_geom.get() != key {
+                last_geom.set(key);
+                crate::win_video::clip_native_rounded(d, rad);
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+
     dialog.present();
     install_btn.grab_focus();
 }
@@ -5252,6 +5280,20 @@ fn show_exit_prompt(ui: &UiRefs) {
             glib::Propagation::Proceed
         });
         dialog.add_controller(keys);
+    }
+
+    #[cfg(windows)]
+    {
+        let rad = spx(26, scale);
+        let last_geom = Cell::new((0i32, 0i32, 0i32));
+        dialog.add_tick_callback(move |d, _| {
+            let key = (d.width(), d.height(), d.scale_factor());
+            if key.0 > 0 && key.1 > 0 && last_geom.get() != key {
+                last_geom.set(key);
+                crate::win_video::clip_native_rounded(d, rad);
+            }
+            glib::ControlFlow::Continue
+        });
     }
 
     dialog.present();
