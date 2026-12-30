@@ -33,7 +33,15 @@ fn tool_cmd(program: &str) -> Command {
     }
     #[cfg(not(windows))]
     {
-        Command::new(program)
+        if let Some(bundled) = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join(program)))
+            .filter(|p| p.is_file())
+        {
+            Command::new(bundled)
+        } else {
+            Command::new(program)
+        }
     }
 }
 

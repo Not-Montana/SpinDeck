@@ -22,22 +22,198 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             libgtk-4-dev libmpv-dev libcdio-dev libepoxy-dev \
+            ffmpeg patchelf file desktop-file-utils \
             pkg-config build-essential
       - uses: dtolnay/rust-toolchain@stable
       - name: Test & build Linux x64
         run: |
           cargo test --release
           cargo build --release
-      - name: Package Linux x64 tarball
+      - name: Package Linux x64 AppImage & tarball
         run: |
+          set -euo pipefail
           mkdir -p dist/spindeck-bundle
           cp target/release/spindeck dist/spindeck-bundle/
           cp assets/spindeck.svg assets/spindeck.png assets/spindeck-darkmode.* assets/spindeck-lightmode.* dist/spindeck-bundle/
           tar -czf dist/spindeck-linux-x86_64.tar.gz -C dist spindeck-bundle
+
+          # Build self-contained AppImage (bundles libcdio, libmpv, ffmpeg, GTK4;
+          # excludes glibc/libstdc++/GPU/Wayland/X11/audio host bridges for Arch/CachyOS/Fedora/Ubuntu compat)
+          APPDIR="$PWD/dist/SpinDeck.AppDir"
+          rm -rf "$APPDIR"
+          mkdir -p \
+            "$APPDIR/usr/bin" \
+            "$APPDIR/usr/lib" \
+            "$APPDIR/usr/lib/gdk-pixbuf-2.0/loaders" \
+            "$APPDIR/usr/share/applications" \
+            "$APPDIR/usr/share/glib-2.0/schemas" \
+            "$APPDIR/usr/share/icons/hicolor/256x256/apps" \
+            "$APPDIR/usr/share/icons/hicolor/scalable/apps"
+
+          cp target/release/spindeck "$APPDIR/usr/bin/spindeck"
+          chmod 755 "$APPDIR/usr/bin/spindeck"
+          for tool in ffmpeg ffprobe; do
+            if command -v "$tool" >/dev/null 2>&1; then
+              cp "$(command -v "$tool")" "$APPDIR/usr/bin/$tool"
+              chmod 755 "$APPDIR/usr/bin/$tool"
+            fi
+          done
+
+          # Copy GDK-Pixbuf loaders & generate relocatable loaders.cache template
+          PIXBUF_DIR="$(pkg-config --variable=gdk_pixbuf_moduledir gdk-pixbuf-2.0)"
+          PIXBUF_QUERY="$(command -v gdk-pixbuf-query-loaders || find /usr/lib -name gdk-pixbuf-query-loaders -type f 2>/dev/null | head -n 1)"
+          if [[ -n "$PIXBUF_DIR" && -d "$PIXBUF_DIR" ]]; then
+            cp "$PIXBUF_DIR"/*.so "$APPDIR/usr/lib/gdk-pixbuf-2.0/loaders/" 2>/dev/null || true
+          fi
+          if [[ -n "$PIXBUF_QUERY" ]]; then
+            "$PIXBUF_QUERY" | sed "s|$PIXBUF_DIR|@APPDIR_LOADERS@|g" > "$APPDIR/usr/lib/gdk-pixbuf-2.0/loaders.cache.in"
+          fi
+
+          # Copy & compile GSettings schemas
+          cp -r /usr/share/glib-2.0/schemas/* "$APPDIR/usr/share/glib-2.0/schemas/" 2>/dev/null || true
+          glib-compile-schemas "$APPDIR/usr/share/glib-2.0/schemas"
+
+          # Host-provided system/GPU/audio libraries that must NEVER be bundled in an AppImage
+          is_excluded_lib() {
+            case "$1" in
+              ld-linux*.so*|\
+              libc.so.*|libm.so.*|libdl.so.*|librt.so.*|libpthread.so.*|libresolv.so.*|libutil.so.*|libanl.so.*|libnsl.so.*|libnss_*.so.*|libmvec.so.*|\
+              libgcc_s.so.*|libstdc++.so.*|\
+              libGL.so.*|libGLX.so.*|libGLdispatch.so.*|libEGL.so.*|libGLESv2.so.*|libOpenGL.so.*|libvulkan.so.*|\
+              libdrm.so.*|libdrm_*.so.*|libgbm.so.*|libva.so.*|libva-*.so.*|libvdpau.so.*|libnvidia*.so.*|libcuda*.so.*|libOpenCL.so.*|\
+              libwayland-client.so.*|libwayland-cursor.so.*|libwayland-egl.so.*|libwayland-server.so.*|\
+              libX11.so.*|libX11-xcb.so.*|libxcb.so.*|libxcb-*.so.*|libXext.so.*|libXau.so.*|libXdmcp.so.*|libICE.so.*|libSM.so.*|\
+              libfontconfig.so.*|libfreetype.so.*|libharfbuzz.so.*|\
+              libasound.so.*|libpipewire-*.so.*|libpulse.so.*|libpulse-simple.so.*|libpulsecommon-*.so*|\
+              libdbus-1.so.*|libsystemd.so.*|libudev.so.*|\
+              libz.so.*|libexpat.so.*|libuuid.so.*|libgpg-error.so.*|libcom_err.so.*|libkeyutils.so.*|libkrb5*.so.*|libk5crypto.so.*|libgssapi_krb5.so.*|libp11-kit.so.*)
+                return 0 ;;
+              *)
+                return 1 ;;
+            esac
+          }
+
+          # Non-recursive BFS dependency bundler
+          declare -A seen
+          queue=("$APPDIR/usr/bin/spindeck")
+          for tool in ffmpeg ffprobe; do
+            if [[ -f "$APPDIR/usr/bin/$tool" ]]; then
+              queue+=("$APPDIR/usr/bin/$tool")
+            fi
+          done
+          for loader in "$APPDIR/usr/lib/gdk-pixbuf-2.0/loaders"/*.so; do
+            if [[ -f "$loader" ]]; then
+              queue+=("$loader")
+            fi
+          done
+
+          while (( ${#queue[@]} > 0 )); do
+            cur="${queue[0]}"
+            queue=("${queue[@]:1}")
+            while read -r name path; do
+              [[ -z "$name" || -z "$path" || ! -f "$path" ]] && continue
+              [[ -n "${seen[$name]:-}" ]] && continue
+              seen[$name]=1
+              if is_excluded_lib "$name"; then
+                continue
+              fi
+              cp -L "$path" "$APPDIR/usr/lib/$name"
+              chmod 755 "$APPDIR/usr/lib/$name"
+              queue+=("$APPDIR/usr/lib/$name")
+            done < <(ldd "$cur" 2>/dev/null | awk '/=> \// {print $1, $3}')
+          done
+
+          echo "Bundled $(ls -1 "$APPDIR/usr/lib"/*.so* 2>/dev/null | wc -l) shared libraries into AppDir"
+
+          # Use DT_RUNPATH instead of global LD_LIBRARY_PATH so child host commands
+          # (curl, parec, xdg-open, java) and host Mesa GPU drivers never collide with bundled libs
+          for bin in "$APPDIR/usr/bin"/*; do
+            if [[ -f "$bin" ]]; then
+              patchelf --set-rpath '$ORIGIN/../lib' "$bin"
+            fi
+          done
+          for lib in "$APPDIR/usr/lib"/*.so*; do
+            if [[ -f "$lib" ]]; then
+              patchelf --set-rpath '$ORIGIN' "$lib" || true
+            fi
+          done
+          for loader in "$APPDIR/usr/lib/gdk-pixbuf-2.0/loaders"/*.so; do
+            if [[ -f "$loader" ]]; then
+              patchelf --set-rpath '$ORIGIN/../..' "$loader" || true
+            fi
+          done
+
+          # Desktop entry & icons
+          cat > "$APPDIR/dev.spindeck.Player.desktop" <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=SpinDeck
+          GenericName=Optical Disc & Media Player
+          Comment=10-foot TV optical disc and local media player with interactive DVD/Blu-ray disc menus
+          Exec=spindeck %U
+          Icon=spindeck
+          Terminal=false
+          Categories=AudioVideo;Player;Video;Audio;
+          MimeType=application/x-cd-image;application/x-iso9660-image;video/mp4;video/x-matroska;video/x-msvideo;video/webm;audio/flac;audio/mpeg;
+          StartupWMClass=dev.spindeck.Player
+          Keywords=DVD;Blu-ray;CD;ISO;Media;Player;
+          EOF
+          cp "$APPDIR/dev.spindeck.Player.desktop" "$APPDIR/usr/share/applications/dev.spindeck.Player.desktop"
+          cp assets/spindeck-darkmode.png "$APPDIR/spindeck.png"
+          cp assets/spindeck-darkmode.png "$APPDIR/.DirIcon"
+          cp assets/spindeck-darkmode.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/spindeck.png"
+          cp assets/spindeck-darkmode.svg "$APPDIR/usr/share/icons/hicolor/scalable/apps/spindeck.svg"
+
+          cat > "$APPDIR/AppRun" <<'EOF'
+          #!/bin/bash
+          set -e
+          SELF="$(readlink -f "$0")"
+          APPDIR="${APPDIR:-$(dirname "$SELF")}"
+          export XDG_DATA_DIRS="$APPDIR/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+          export GSETTINGS_SCHEMA_DIR="$APPDIR/usr/share/glib-2.0/schemas${GSETTINGS_SCHEMA_DIR:+:$GSETTINGS_SCHEMA_DIR}"
+          unset GTK_PATH
+          unset GIO_EXTRA_MODULES
+          if [[ -f "$APPDIR/usr/lib/gdk-pixbuf-2.0/loaders.cache.in" ]]; then
+            PIXBUF_CACHE="${XDG_RUNTIME_DIR:-/tmp}/spindeck-loaders-$(id -u).cache"
+            sed "s|@APPDIR_LOADERS@|$APPDIR/usr/lib/gdk-pixbuf-2.0/loaders|g" \
+              "$APPDIR/usr/lib/gdk-pixbuf-2.0/loaders.cache.in" > "$PIXBUF_CACHE"
+            export GDK_PIXBUF_MODULE_FILE="$PIXBUF_CACHE"
+          fi
+          exec "$APPDIR/usr/bin/spindeck" "$@"
+          EOF
+          chmod 755 "$APPDIR/AppRun"
+
+          # Verify RPATH resolution & excludelist before packing
+          echo "=== Verifying AppDir RPATH & bundled libraries ==="
+          compgen -G "$APPDIR/usr/lib/libcdio.so.*" >/dev/null
+          compgen -G "$APPDIR/usr/lib/libmpv.so.*" >/dev/null
+          compgen -G "$APPDIR/usr/lib/libgtk-4.so.*" >/dev/null
+          for forbidden in libc.so.6 libstdc++.so.6 libGL.so.1 libEGL.so.1 libvulkan.so.1 libdrm.so.2 libwayland-client.so.0 libva.so.2; do
+            if [[ -e "$APPDIR/usr/lib/$forbidden" ]]; then
+              echo "ERROR: $forbidden must not be bundled in AppDir!" >&2
+              exit 1
+            fi
+          done
+          if ldd "$APPDIR/usr/bin/spindeck" | grep -q "not found"; then
+            echo "ERROR: Unresolved shared library in AppDir!" >&2
+            ldd "$APPDIR/usr/bin/spindeck"
+            exit 1
+          fi
+          ldd "$APPDIR/usr/bin/spindeck" | grep -E "libcdio|libmpv|libgtk-4"
+
+          # Build AppImage using official appimagetool (extract-and-run needs no FUSE in CI)
+          curl -fsSL -o /tmp/appimagetool \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x /tmp/appimagetool
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 /tmp/appimagetool "$APPDIR" dist/SpinDeck-x86_64.AppImage
+          chmod +x dist/SpinDeck-x86_64.AppImage
+          ls -lh dist/SpinDeck-x86_64.AppImage dist/spindeck-linux-x86_64.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: spindeck-linux-x64
-          path: dist/spindeck-linux-x86_64.tar.gz
+          path: |
+            dist/SpinDeck-x86_64.AppImage
+            dist/spindeck-linux-x86_64.tar.gz
 
   build-windows-x64:
     runs-on: windows-latest
@@ -237,6 +413,7 @@ jobs:
         with:
           generate_release_notes: true
           files: |
+            artifacts/spindeck-linux-x64/SpinDeck-x86_64.AppImage
             artifacts/spindeck-linux-x64/spindeck-linux-x86_64.tar.gz
             artifacts/spindeck-windows-x86_64.zip
             artifacts/spindeck-windows-arm64.zip

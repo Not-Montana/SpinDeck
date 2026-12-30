@@ -32,10 +32,21 @@ pub enum UpdateCheck {
     Error(String),
 }
 
+#[cfg(target_os = "linux")]
+fn running_appimage_path() -> Option<PathBuf> {
+    std::env::var_os("APPIMAGE")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
 pub fn expected_asset_name() -> &'static str {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
-        "spindeck-linux-x86_64.tar.gz"
+        if running_appimage_path().is_some() {
+            "SpinDeck-x86_64.AppImage"
+        } else {
+            "spindeck-linux-x86_64.tar.gz"
+        }
     }
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
     {
@@ -142,6 +153,25 @@ pub fn download_and_install(asset_url: &str, asset_name: &str) -> Result<PathBuf
 
     #[cfg(target_os = "linux")]
     {
+        use std::os::unix::fs::PermissionsExt;
+
+        if asset_name.ends_with(".AppImage") {
+            let target = running_appimage_path().unwrap_or(current_exe);
+            let _ = fs::set_permissions(&archive, fs::Permissions::from_mode(0o755));
+
+            let staged = target.with_extension("AppImage.new");
+            let _ = fs::remove_file(&staged);
+            fs::copy(&archive, &staged)
+                .map_err(|e| format!("Could not stage updated AppImage: {e}"))?;
+            let _ = fs::set_permissions(&staged, fs::Permissions::from_mode(0o755));
+            if let Err(e) = fs::rename(&staged, &target) {
+                let _ = fs::remove_file(&staged);
+                return Err(format!("Could not replace AppImage: {e}"));
+            }
+            let _ = fs::remove_dir_all(&tmp_dir);
+            return Ok(target);
+        }
+
         let ext = Command::new("tar")
             .args(["-xzf"])
             .arg(&archive)
@@ -167,11 +197,7 @@ pub fn download_and_install(asset_url: &str, asset_name: &str) -> Result<PathBuf
             fs::copy(&new_bin, &current_exe)
                 .map_err(|e| format!("Could not replace binary: {e}"))?;
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&current_exe, fs::Permissions::from_mode(0o755));
-        }
+        let _ = fs::set_permissions(&current_exe, fs::Permissions::from_mode(0o755));
         let _ = fs::remove_file(&backup);
         let _ = fs::remove_dir_all(&tmp_dir);
         return Ok(current_exe);
@@ -234,7 +260,20 @@ pub fn download_and_install(asset_url: &str, asset_name: &str) -> Result<PathBuf
 /// Relaunches SpinDeck after an in-place Linux update and closes the old process.
 pub fn relaunch_now(exe: &PathBuf) {
     #[cfg(target_os = "linux")]
-    let _ = Command::new(exe).spawn();
+    {
+        let mut cmd = Command::new(exe);
+        for var in [
+            "APPIMAGE",
+            "APPDIR",
+            "ARGV0",
+            "OWD",
+            "GDK_PIXBUF_MODULE_FILE",
+            "GSETTINGS_SCHEMA_DIR",
+        ] {
+            cmd.env_remove(var);
+        }
+        let _ = cmd.spawn();
+    }
     #[cfg(not(target_os = "linux"))]
     let _ = exe;
     std::process::exit(0);
