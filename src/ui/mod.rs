@@ -778,7 +778,7 @@ pub fn build_app(
     video_audio_inner.set_halign(Align::Center);
     video_audio_inner.set_vexpand(true);
 
-    let video_audio_disc = Rc::new(SpinningDisc::new(340));
+    let video_audio_disc = Rc::new(SpinningDisc::new(spx(260, initial_scale)));
     video_audio_disc.set_visualizer(visualizer.clone());
     video_audio_disc.set_theme(DiscVisualTheme::LocalAudio);
     video_audio_inner.append(&video_audio_disc.area);
@@ -789,7 +789,7 @@ pub fn build_app(
     video_audio_inner.append(&va_eyebrow);
 
     let video_audio_title = Label::new(Some(""));
-    video_audio_title.add_css_class("hero-title");
+    video_audio_title.add_css_class("audio-title");
     video_audio_title.set_halign(Align::Center);
     video_audio_title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
     video_audio_inner.append(&video_audio_title);
@@ -1075,15 +1075,15 @@ pub fn build_app(
     stack.add_named(&video_overlay, Some("video"));
 
     // ---- Build Audio CD / Music Stage ----
-    let audio_disc = Rc::new(SpinningDisc::new(340));
+    let audio_disc = Rc::new(SpinningDisc::new(spx(250, initial_scale)));
     audio_disc.set_visualizer(visualizer.clone());
-    let audio_page = GtkBox::new(Orientation::Horizontal, 34);
-    audio_page.set_margin_start(44);
-    audio_page.set_margin_end(44);
-    audio_page.set_margin_top(16);
-    audio_page.set_margin_bottom(26);
+    let audio_page = GtkBox::new(Orientation::Horizontal, spx(34, initial_scale));
+    audio_page.set_margin_start(spx(44, initial_scale));
+    audio_page.set_margin_end(spx(44, initial_scale));
+    audio_page.set_margin_top(spx(8, initial_scale));
+    audio_page.set_margin_bottom(spx(14, initial_scale));
 
-    let audio_left = GtkBox::new(Orientation::Vertical, 16);
+    let audio_left = GtkBox::new(Orientation::Vertical, spx(10, initial_scale));
     audio_left.set_hexpand(true);
     audio_left.set_valign(Align::Center);
     audio_left.append(&audio_disc.area);
@@ -1094,7 +1094,7 @@ pub fn build_app(
     audio_left.append(&audio_eyebrow);
 
     let audio_title = Label::new(Some("Audio Track"));
-    audio_title.add_css_class("hero-title");
+    audio_title.add_css_class("audio-title");
     audio_title.set_halign(Align::Center);
     audio_title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
     audio_left.append(&audio_title);
@@ -1111,7 +1111,7 @@ pub fn build_app(
     audio_left.append(&audio_stats_label);
 
     let a_seek_row = GtkBox::new(Orientation::Horizontal, 14);
-    a_seek_row.set_margin_top(8);
+    a_seek_row.set_margin_top(4);
     let audio_pos_label = Label::new(Some("0:00"));
     audio_pos_label.add_css_class("time-label");
     let audio_seek = Scale::with_range(Orientation::Horizontal, 0.0, 100.0, 0.5);
@@ -1125,9 +1125,9 @@ pub fn build_app(
     a_seek_row.append(&audio_dur_label);
     audio_left.append(&a_seek_row);
 
-    let a_ctrl_row = GtkBox::new(Orientation::Horizontal, 12);
+    let a_ctrl_row = GtkBox::new(Orientation::Horizontal, 10);
     a_ctrl_row.set_halign(Align::Center);
-    a_ctrl_row.set_margin_top(8);
+    a_ctrl_row.set_margin_top(4);
     let audio_shuffle_btn = Button::with_label("⇄");
     audio_shuffle_btn.add_css_class("tv-btn");
     audio_shuffle_btn.set_tooltip_text(Some("Shuffle"));
@@ -1549,6 +1549,7 @@ pub fn build_app(
         let shelf_wrap = shelf_wrap.clone();
         let lib_box = lib_box.clone();
         let audio_page = audio_page.clone();
+        let audio_left = audio_left.clone();
         let audio_right = audio_right.clone();
         let settings_box = settings_box.clone();
         let dvd_dd = dvd_dd.clone();
@@ -1624,10 +1625,12 @@ pub fn build_app(
             audio_page.set_spacing(spx(34, new_scale));
             audio_page.set_margin_start(spx(44, new_scale));
             audio_page.set_margin_end(spx(44, new_scale));
-            audio_page.set_margin_top(spx(16, new_scale));
-            audio_page.set_margin_bottom(spx(26, new_scale));
+            audio_page.set_margin_top(spx(8, new_scale));
+            audio_page.set_margin_bottom(spx(14, new_scale));
+            audio_left.set_spacing(spx(10, new_scale));
             audio_right.set_size_request(spx(420, new_scale), -1);
-            u.audio_disc.set_size(spx(340, new_scale));
+            u.audio_disc.set_size(spx(250, new_scale));
+            u.video_audio_disc.set_size(spx(260, new_scale));
 
             settings_box.set_spacing(spx(12, new_scale));
             settings_box.set_margin_start(spx(44, new_scale));

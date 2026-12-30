@@ -145,6 +145,13 @@ button.nav-pill-active:focus {
     color: #ffffff;
 }
 
+.audio-title {
+    font-size: 36px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    color: #ffffff;
+}
+
 .hero-badge {
     background: rgba(18, 48, 86, 0.72);
     border: 1px solid rgba(45, 229, 255, 0.58);
