@@ -1659,10 +1659,11 @@ pub fn build_app(
                 show_toast(&u, "OpenGL context unavailable for video");
                 return;
             }
+            let native_disp = extract_native_display(&area.display());
             let init_err = {
                 let mut p = u.player.borrow_mut();
                 if let Some(ref mut mpv) = *p {
-                    mpv.init_render_context().err()
+                    mpv.init_render_context(native_disp).err()
                 } else {
                     None
                 }
@@ -1685,6 +1686,11 @@ pub fn build_app(
     #[cfg(not(windows))]
     {
         let u = ui.clone();
+        let debug_video = std::env::var_os("SPINDECK_DEBUG_VIDEO").is_some();
+        let last_render = Cell::new(Instant::now());
+        let last_log = Cell::new(Instant::now());
+        let max_dt_ms = Cell::new(0.0f64);
+        let frames = Cell::new(0u32);
         gl_area.connect_render(move |area, _ctx| {
             area.attach_buffers();
             let scale = area.scale_factor().max(1);
@@ -1692,6 +1698,26 @@ pub fn build_app(
             let h = area.height() * scale;
             if let Some(ref mpv) = *u.player.borrow() {
                 mpv.render_gl(w, h);
+                if debug_video {
+                    let now = Instant::now();
+                    let dt = now.duration_since(last_render.get()).as_secs_f64() * 1000.0;
+                    last_render.set(now);
+                    if dt < 1000.0 && dt > max_dt_ms.get() {
+                        max_dt_ms.set(dt);
+                    }
+                    frames.set(frames.get() + 1);
+                    if now.duration_since(last_log.get()) >= Duration::from_secs(1) {
+                        eprintln!(
+                            "SpinDeck video: rendered_fps={} max_dt={:.1}ms {}",
+                            frames.get(),
+                            max_dt_ms.get(),
+                            mpv.debug_video_stats()
+                        );
+                        frames.set(0);
+                        max_dt_ms.set(0.0);
+                        last_log.set(now);
+                    }
+                }
             }
             glib::Propagation::Stop
         });
@@ -5663,6 +5689,48 @@ fn apply_accent_theme(ui: &UiRefs, theme: &str) {
         }
         _ => {}
     }
+}
+
+#[cfg(not(windows))]
+fn extract_native_display(display: &Display) -> Option<crate::mpv::NativeDisplay> {
+    use std::ffi::{c_char, c_void, CStr};
+    extern "C" {
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+        fn g_type_name_from_instance(instance: *mut c_void) -> *const c_char;
+    }
+    const RTLD_DEFAULT: *mut c_void = std::ptr::null_mut();
+
+    unsafe {
+        let obj_ptr = display.as_ptr() as *mut c_void;
+        if obj_ptr.is_null() {
+            return None;
+        }
+        let type_name_ptr = g_type_name_from_instance(obj_ptr);
+        if type_name_ptr.is_null() {
+            return None;
+        }
+        let type_name = CStr::from_ptr(type_name_ptr).to_string_lossy();
+        if type_name.contains("Wayland") {
+            let sym = dlsym(RTLD_DEFAULT, b"gdk_wayland_display_get_wl_display\0".as_ptr() as *const c_char);
+            if !sym.is_null() {
+                let f: unsafe extern "C" fn(*mut c_void) -> *mut c_void = std::mem::transmute(sym);
+                let wl = f(obj_ptr);
+                if !wl.is_null() {
+                    return Some(crate::mpv::NativeDisplay::Wayland(wl));
+                }
+            }
+        } else if type_name.contains("X11") {
+            let sym = dlsym(RTLD_DEFAULT, b"gdk_x11_display_get_xdisplay\0".as_ptr() as *const c_char);
+            if !sym.is_null() {
+                let f: unsafe extern "C" fn(*mut c_void) -> *mut c_void = std::mem::transmute(sym);
+                let x11 = f(obj_ptr);
+                if !x11.is_null() {
+                    return Some(crate::mpv::NativeDisplay::X11(x11));
+                }
+            }
+        }
+    }
+    None
 }
 
 fn hide_cursor(ui: &UiRefs) {

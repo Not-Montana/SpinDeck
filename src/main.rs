@@ -43,6 +43,17 @@ fn configure_platform_graphics() {
             std::env::set_var("GSK_RENDERER", "vulkan");
         }
     }
+
+    #[cfg(target_os = "linux")]
+    {
+        // On Linux, libmpv renders into an OpenGL GtkGLArea. If GTK4 defaults to
+        // its Vulkan renderer (GTK 4.14+), every video frame incurs an OpenGL ->
+        // Vulkan cross-API synchronization/copy, causing microstutters. Default
+        // to `ngl` so the UI and GtkGLArea share the same OpenGL/EGL context.
+        if std::env::var_os("GSK_RENDERER").is_none() {
+            std::env::set_var("GSK_RENDERER", "ngl");
+        }
+    }
 }
 
 fn main() {

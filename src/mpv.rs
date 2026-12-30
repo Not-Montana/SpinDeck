@@ -64,6 +64,8 @@ const MPV_RENDER_PARAM_API_TYPE: c_int = 1;
 const MPV_RENDER_PARAM_OPENGL_INIT_PARAMS: c_int = 2;
 const MPV_RENDER_PARAM_OPENGL_FBO: c_int = 3;
 const MPV_RENDER_PARAM_FLIP_Y: c_int = 4;
+const MPV_RENDER_PARAM_X11_DISPLAY: c_int = 8;
+const MPV_RENDER_PARAM_WL_DISPLAY: c_int = 9;
 const MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME: c_int = 12;
 
 const MPV_RENDER_UPDATE_FRAME: u64 = 1;
@@ -505,6 +507,12 @@ pub struct MpvPlayer {
     native_wid: bool,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum NativeDisplay {
+    Wayland(*mut c_void),
+    X11(*mut c_void),
+}
+
 impl MpvPlayer {
     pub fn new(config: &AppConfig) -> Result<Self, String> {
         Self::new_internal(config, None)
@@ -632,7 +640,7 @@ impl MpvPlayer {
         self.native_wid || !self.render_ctx.is_null()
     }
 
-    pub fn init_render_context(&mut self) -> Result<(), String> {
+    pub fn init_render_context(&mut self, native_display: Option<NativeDisplay>) -> Result<(), String> {
         if self.native_wid || !self.render_ctx.is_null() {
             return Ok(());
         }
@@ -642,7 +650,7 @@ impl MpvPlayer {
                 get_proc_address: Some(get_proc_address),
                 get_proc_address_ctx: ptr::null_mut(),
             };
-            let mut params = [
+            let mut params = vec![
                 MpvRenderParam {
                     param_type: MPV_RENDER_PARAM_API_TYPE,
                     data: api_type.as_ptr() as *mut c_void,
@@ -651,11 +659,28 @@ impl MpvPlayer {
                     param_type: MPV_RENDER_PARAM_OPENGL_INIT_PARAMS,
                     data: (&mut gl_init as *mut MpvOpenGlInitParams).cast(),
                 },
-                MpvRenderParam {
-                    param_type: MPV_RENDER_PARAM_INVALID,
-                    data: ptr::null_mut(),
-                },
             ];
+            // Provide the native Wayland/X11 display pointer so libmpv can enable
+            // zero-copy VA-API EGL interop instead of falling back to vaapi-copy/SW.
+            match native_display {
+                Some(NativeDisplay::Wayland(ptr)) if !ptr.is_null() => {
+                    params.push(MpvRenderParam {
+                        param_type: MPV_RENDER_PARAM_WL_DISPLAY,
+                        data: ptr,
+                    });
+                }
+                Some(NativeDisplay::X11(ptr)) if !ptr.is_null() => {
+                    params.push(MpvRenderParam {
+                        param_type: MPV_RENDER_PARAM_X11_DISPLAY,
+                        data: ptr,
+                    });
+                }
+                _ => {}
+            }
+            params.push(MpvRenderParam {
+                param_type: MPV_RENDER_PARAM_INVALID,
+                data: ptr::null_mut(),
+            });
             let mut ctx: *mut MpvRenderContext = ptr::null_mut();
             let err = mpv_render_context_create(&mut ctx, self.handle, params.as_mut_ptr());
             if err < 0 {
@@ -675,7 +700,8 @@ impl MpvPlayer {
             return;
         }
         unsafe {
-            let _ = mpv_render_context_update(self.render_ctx) & MPV_RENDER_UPDATE_FRAME;
+            let has_new_frame =
+                (mpv_render_context_update(self.render_ctx) & MPV_RENDER_UPDATE_FRAME) != 0;
             let mut fbo_id: c_int = 0;
             #[cfg(unix)]
             if let Some(get_int) = epoxy_glGetIntegerv {
@@ -717,10 +743,25 @@ impl MpvPlayer {
                     .to_string_lossy()
                     .to_string();
                 eprintln!("SpinDeck mpv_render_context_render error: {msg}");
-            } else {
+            } else if has_new_frame {
+                // Only report a swap when mpv actually produced a new video frame,
+                // so OSD/resize repaints don't distort mpv's frame timing estimate.
                 mpv_render_context_report_swap(self.render_ctx);
             }
         }
+    }
+
+    #[cfg(not(windows))]
+    pub fn debug_video_stats(&self) -> String {
+        let hwdec = self.get_property_string("hwdec-current").unwrap_or_default();
+        let drops = self.get_property_i64("frame-drop-count").unwrap_or(0);
+        let mistimed = self.get_property_i64("mistimed-frame-count").unwrap_or(0);
+        let delayed = self.get_property_i64("vo-delayed-frame-count").unwrap_or(0);
+        let fps = self.get_property_double("estimated-vf-fps").unwrap_or(0.0);
+        let disp_fps = self.get_property_double("display-fps").unwrap_or(0.0);
+        format!(
+            "hwdec={hwdec} vf_fps={fps:.2} disp_fps={disp_fps:.2} drops={drops} mistimed={mistimed} delayed={delayed}"
+        )
     }
 
     pub fn destroy_render_context(&mut self) {
