@@ -748,78 +748,229 @@ button.settings-btn:focus-visible {
     box-shadow: 0 0 0 3px rgba(45, 229, 255, 0.34);
 }
 
-/* 10-Foot Controller & Trackpad On-Screen Keyboard */
+/* Steam Deck / Big Picture Style On-Screen Keyboard */
+.osk-scrim {
+    background: rgba(3, 6, 14, 0.56);
+}
+
 .osk-panel {
-    background: rgba(8, 14, 30, 0.96);
-    border: 2px solid rgba(45, 229, 255, 0.38);
-    border-radius: 26px;
-    padding: 18px 22px 20px 22px;
-    box-shadow: 0 28px 80px rgba(0, 0, 0, 0.78), 0 0 32px rgba(45, 229, 255, 0.14);
+    background: linear-gradient(180deg, rgba(16, 22, 34, 0.98) 0%, rgba(10, 14, 24, 0.99) 100%);
+    border-top: 2px solid rgba(45, 229, 255, 0.36);
+    border-radius: 0;
+    padding: 14px 36px 14px 36px;
+    box-shadow: 0 -22px 64px rgba(0, 0, 0, 0.78);
+}
+
+.osk-deck-inner {
+    padding: 0;
+}
+
+.osk-input-bar {
+    background: rgba(7, 11, 20, 0.92);
+    border: 1.5px solid rgba(255, 255, 255, 0.14);
+    border-radius: 10px;
+    padding: 9px 14px;
+}
+
+.osk-field-tag {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.10em;
+    color: rgba(154, 226, 248, 0.85);
+    background: rgba(45, 229, 255, 0.12);
+    border: 1px solid rgba(45, 229, 255, 0.28);
+    border-radius: 6px;
+    padding: 3px 8px;
 }
 
 .osk-preview {
-    font-size: 20px;
+    font-size: 19px;
     font-weight: 700;
     color: #f4f8ff;
-    padding: 2px 6px;
+    padding: 0 4px;
 }
 
 .osk-preview-empty {
-    color: rgba(200, 218, 245, 0.45);
+    color: rgba(200, 218, 245, 0.42);
+    font-weight: 600;
+}
+
+.osk-mode-pill {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    color: #061422;
+    background: #2de5ff;
+    border-radius: 6px;
+    padding: 3px 9px;
+}
+
+.osk-grid {
+    padding: 2px 0;
 }
 
 button.osk-key {
-    background: rgba(22, 34, 66, 0.92);
-    border: 2px solid rgba(255, 255, 255, 0.12);
-    border-radius: 14px;
-    min-width: 58px;
+    background: #232c3e;
+    border: 1.5px solid rgba(255, 255, 255, 0.09);
+    border-bottom: 3px solid rgba(0, 0, 0, 0.48);
+    border-radius: 8px;
     min-height: 48px;
+    padding: 0 4px;
+    color: #f2f6ff;
+    transition: background-color 65ms ease, border-color 65ms ease, color 65ms ease, box-shadow 65ms ease;
+}
+
+.osk-key-label {
     font-size: 18px;
     font-weight: 700;
-    color: #f4f8ff;
-    transition: all 90ms ease;
 }
 
-window:not(.cursor-hidden) button.osk-key:hover {
-    background: rgba(45, 229, 255, 0.20);
-    border-color: rgba(110, 232, 255, 0.60);
+button.osk-key-mod {
+    background: #1a2130;
+    border-color: rgba(255, 255, 255, 0.08);
+    color: #ced9ee;
 }
 
-button.osk-key:focus,
-button.osk-key:focus-visible {
-    outline: none;
-    background: rgba(45, 229, 255, 0.30);
-    border-color: #2de5ff;
-    color: #ffffff;
-    box-shadow: 0 0 0 3px rgba(45, 229, 255, 0.42);
-}
-
-button.osk-key-wide {
-    min-width: 86px;
-    font-size: 15px;
+button.osk-key-mod .osk-key-label {
+    font-size: 14px;
+    font-weight: 700;
 }
 
 button.osk-key-space {
-    min-width: 280px;
-    font-size: 14px;
-    letter-spacing: 0.14em;
+    background: #253044;
 }
 
-button.osk-key-done {
-    min-width: 112px;
-    font-size: 15px;
-    background: linear-gradient(135deg, #27e8ff 0%, #24c6f5 100%);
-    border-color: rgba(190, 250, 255, 0.85);
-    color: #041320;
+button.osk-key-space .osk-key-label {
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    color: rgba(226, 238, 255, 0.80);
+}
+
+button.osk-key-enter:not(.osk-key-focused) {
+    background: rgba(34, 168, 212, 0.34);
+    border-color: rgba(74, 224, 255, 0.48);
+    border-bottom: 3px solid rgba(6, 46, 68, 0.72);
+    color: #eefbff;
+}
+
+button.osk-key-enter .osk-key-label {
+    font-size: 14px;
     font-weight: 800;
 }
 
-button.osk-key-done:focus,
-button.osk-key-done:focus-visible {
-    background: linear-gradient(135deg, #62f1ff 0%, #39d8ff 100%);
+.osk-key-hint {
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    color: rgba(210, 226, 248, 0.72);
+    background: rgba(7, 11, 20, 0.55);
+    border-radius: 4px;
+    padding: 1px 4px;
+    margin: 4px 5px 0 0;
+}
+
+window:not(.cursor-hidden) button.osk-key:hover {
+    background: #303d55;
+    border-color: rgba(120, 228, 255, 0.45);
+}
+
+button.osk-key-shift-once,
+button.osk-key-active {
+    background: rgba(45, 229, 255, 0.24);
+    border-color: rgba(45, 229, 255, 0.72);
+    color: #e8fcff;
+}
+
+button.osk-key-caps {
+    background: #2de5ff;
+    border-color: #aef7ff;
+    border-bottom: 3px solid #128ca6;
+    color: #051320;
+}
+
+/* Signature Steam Deck stark-white high-contrast focused keycap */
+button.osk-key.osk-key-focused,
+button.osk-key:focus,
+button.osk-key:focus-visible {
+    outline: none;
+    background: #f4f8ff;
     border-color: #ffffff;
-    color: #03101b;
-    box-shadow: 0 0 0 4px rgba(45, 229, 255, 0.48);
+    border-bottom: 3px solid #2de5ff;
+    color: #0a101c;
+    box-shadow: 0 0 0 2px rgba(45, 229, 255, 0.65), 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+button.osk-key.osk-key-focused .osk-key-label,
+button.osk-key:focus .osk-key-label {
+    color: #0a101c;
+}
+
+button.osk-key.osk-key-focused .osk-key-hint,
+button.osk-key:focus .osk-key-hint {
+    background: rgba(10, 16, 28, 0.16);
+    color: #0a101c;
+}
+
+button.osk-key.osk-key-pressed {
+    background: #2de5ff;
+    border-color: #c8fbff;
+    border-bottom: 1.5px solid #2de5ff;
+    color: #051320;
+    box-shadow: 0 0 18px rgba(45, 229, 255, 0.65);
+}
+
+button.osk-key.osk-key-pressed .osk-key-label {
+    color: #051320;
+}
+
+.osk-footer {
+    padding-top: 2px;
+}
+
+.osk-hint-item {
+    padding: 0 2px;
+}
+
+.osk-glyph {
+    font-size: 10px;
+    font-weight: 800;
+    border-radius: 999px;
+    padding: 2px 7px;
+    min-width: 18px;
+}
+
+.osk-glyph-a {
+    background: #2bb656;
+    color: #04150a;
+}
+
+.osk-glyph-b {
+    background: #e04646;
+    color: #ffffff;
+}
+
+.osk-glyph-x {
+    background: #3385ff;
+    color: #ffffff;
+}
+
+.osk-glyph-y {
+    background: #f0b429;
+    color: #1c1202;
+}
+
+.osk-glyph-bumper {
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.20);
+    color: #e2ecff;
+    border-radius: 6px;
+}
+
+.osk-hint-desc {
+    font-size: 12px;
+    font-weight: 600;
+    color: rgba(206, 220, 244, 0.72);
 }
 
 /* Alternate Accent Themes */
@@ -828,14 +979,31 @@ window.theme-amber button.tv-btn:focus,
 window.theme-amber button.console-card:focus,
 window.theme-amber button.media-card:focus,
 window.theme-amber button.osd-btn:focus,
-window.theme-amber button.settings-btn:focus,
-window.theme-amber button.osk-key:focus {
+window.theme-amber button.settings-btn:focus {
     border-color: #ffb84d;
     box-shadow: 0 0 0 4px rgba(255, 184, 77, 0.40);
 }
 
+window.theme-amber .osk-panel {
+    border-top-color: rgba(255, 184, 77, 0.42);
+}
+
+window.theme-amber .osk-mode-pill,
+window.theme-amber button.osk-key-caps,
+window.theme-amber button.osk-key.osk-key-pressed {
+    background: #ffb84d;
+    border-color: #ffe3b3;
+    color: #1f1103;
+}
+
+window.theme-amber button.osk-key.osk-key-focused,
+window.theme-amber button.osk-key:focus {
+    border-bottom-color: #ffb84d;
+    box-shadow: 0 0 0 2px rgba(255, 184, 77, 0.65), 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
 window.theme-amber button.tv-btn-primary,
-window.theme-amber button.osk-key-done {
+window.theme-amber button.osk-key-enter:not(.osk-key-focused) {
     background: linear-gradient(135deg, #ffc45c 0%, #ff9924 100%);
     border-color: rgba(255, 232, 186, 0.90);
     color: #1f1103;
@@ -846,14 +1014,31 @@ window.theme-emerald button.tv-btn:focus,
 window.theme-emerald button.console-card:focus,
 window.theme-emerald button.media-card:focus,
 window.theme-emerald button.osd-btn:focus,
-window.theme-emerald button.settings-btn:focus,
-window.theme-emerald button.osk-key:focus {
+window.theme-emerald button.settings-btn:focus {
     border-color: #34f5a5;
     box-shadow: 0 0 0 4px rgba(52, 245, 165, 0.38);
 }
 
+window.theme-emerald .osk-panel {
+    border-top-color: rgba(52, 245, 165, 0.42);
+}
+
+window.theme-emerald .osk-mode-pill,
+window.theme-emerald button.osk-key-caps,
+window.theme-emerald button.osk-key.osk-key-pressed {
+    background: #34f5a5;
+    border-color: #c4ffe6;
+    color: #031c12;
+}
+
+window.theme-emerald button.osk-key.osk-key-focused,
+window.theme-emerald button.osk-key:focus {
+    border-bottom-color: #34f5a5;
+    box-shadow: 0 0 0 2px rgba(52, 245, 165, 0.62), 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
 window.theme-emerald button.tv-btn-primary,
-window.theme-emerald button.osk-key-done {
+window.theme-emerald button.osk-key-enter:not(.osk-key-focused) {
     background: linear-gradient(135deg, #42f5ad 0%, #10c97f 100%);
     border-color: rgba(196, 255, 230, 0.90);
     color: #031c12;

@@ -525,9 +525,9 @@ pub fn build_app(
     toast_revealer.set_child(Some(&toast_label));
     root_overlay.add_overlay(&toast_revealer);
 
-    // 10-foot controller & trackpad on-screen keyboard overlay
+    // 10-foot Steam Deck / Big Picture style on-screen keyboard overlay
     let osk = OnScreenKeyboard::new();
-    root_overlay.add_overlay(&osk.revealer);
+    root_overlay.add_overlay(&osk.root);
 
     // Full-screen Nautilus-style controller file browser (added to stack below)
     let file_browser = FileBrowser::new();
@@ -1892,9 +1892,13 @@ pub fn build_app(
         let u = ui.clone();
         lib_osk_btn.connect_clicked(move |_| {
             let return_btn = u.lib_search.clone();
-            u.osk.open_for(u.lib_search.clone().upcast::<gtk4::Editable>(), move || {
-                return_btn.grab_focus();
-            });
+            u.osk.open_for(
+                u.lib_search.clone().upcast::<gtk4::Editable>(),
+                "Search library…",
+                move || {
+                    return_btn.grab_focus();
+                },
+            );
         });
     }
     {
@@ -2502,11 +2506,8 @@ fn handle_key_press(ui: &UiRefs, key: Key, mods: gtk4::gdk::ModifierType) -> gli
     }
 
     if ui.osk.is_open() {
-        if key == Key::Escape {
-            ui.osk.close();
-            return glib::Propagation::Stop;
-        }
-        return glib::Propagation::Proceed;
+        let _ = ui.osk.handle_key(key);
+        return glib::Propagation::Stop;
     }
 
     if focused_is_entry && key != Key::Escape && key != Key::Up {
@@ -4901,12 +4902,16 @@ fn handle_gamepad_action(ui: &UiRefs, ev: GamepadEvent) {
 
     if ui.osk.is_open() {
         match ev {
-            GamepadEvent::Dir(d) | GamepadEvent::StickDir(d) => move_ui_focus(ui, d),
-            GamepadEvent::Accept => activate_focused_widget(ui),
+            GamepadEvent::Dir(d) | GamepadEvent::StickDir(d) => ui.osk.move_cursor(d),
+            GamepadEvent::Accept => ui.osk.press_focused(),
             GamepadEvent::ActionX => ui.osk.backspace(),
-            GamepadEvent::ShoulderPrev => ui.osk.toggle_shift(),
-            GamepadEvent::ShoulderNext => ui.osk.toggle_symbols(),
-            GamepadEvent::Back | GamepadEvent::Menu => ui.osk.close(),
+            GamepadEvent::ActionY => ui.osk.insert_space(),
+            GamepadEvent::ShoulderPrev => ui.osk.move_text_cursor(-1),
+            GamepadEvent::ShoulderNext => ui.osk.move_text_cursor(1),
+            GamepadEvent::TriggerLeft => ui.osk.cycle_shift(),
+            GamepadEvent::TriggerRight | GamepadEvent::Menu => ui.osk.submit(),
+            GamepadEvent::Select => ui.osk.toggle_symbols(),
+            GamepadEvent::Back => ui.osk.close(),
             _ => {}
         }
         return;
@@ -5690,6 +5695,44 @@ fn show_cursor(ui: &UiRefs) {
 fn activate_focused_widget(ui: &UiRefs) {
     let focus_win = active_focus_window(ui);
     if let Some(w) = gtk4::prelude::GtkWindowExt::focus(&focus_win) {
+        if let Some(se) = w
+            .downcast_ref::<SearchEntry>()
+            .cloned()
+            .or_else(|| {
+                w.ancestor(SearchEntry::static_type())
+                    .and_then(|p| p.downcast::<SearchEntry>().ok())
+            })
+        {
+            let prompt = se
+                .placeholder_text()
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| "Search library…".to_string());
+            let ret = se.clone();
+            ui.osk
+                .open_for(se.upcast::<gtk4::Editable>(), &prompt, move || {
+                    ret.grab_focus();
+                });
+            return;
+        }
+        if let Some(ent) = w
+            .downcast_ref::<Entry>()
+            .cloned()
+            .or_else(|| {
+                w.ancestor(Entry::static_type())
+                    .and_then(|p| p.downcast::<Entry>().ok())
+            })
+        {
+            let prompt = ent
+                .placeholder_text()
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| "Text input…".to_string());
+            let ret = ent.clone();
+            ui.osk
+                .open_for(ent.upcast::<gtk4::Editable>(), &prompt, move || {
+                    ret.grab_focus();
+                });
+            return;
+        }
         if let Some(btn) = w.downcast_ref::<Button>() {
             btn.emit_clicked();
         } else if let Some(child) = w.downcast_ref::<gtk4::FlowBoxChild>() {
