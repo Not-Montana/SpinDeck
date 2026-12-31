@@ -266,11 +266,20 @@ jobs:
           done
           # Fast non-recursive BFS DLL bundler using static PE import tables (never hangs)
           BIN="$MINGW_PREFIX/bin"
+          # Explicitly seed core DLLs so none can ever be missed, then BFS all transitive deps
+          for pat in "libmpv-*.dll" "libcdio*.dll" "libgtk-4-*.dll"; do
+            cp "$BIN"/$pat "$OUT/" 2>/dev/null || true
+          done
           declare -A seen
           queue=("$OUT/spindeck.exe")
           for tool in ffmpeg.exe ffprobe.exe; do
             if [[ -f "$OUT/$tool" ]]; then
               queue+=("$OUT/$tool")
+            fi
+          done
+          for seeded in "$OUT"/*.dll; do
+            if [[ -f "$seeded" ]]; then
+              queue+=("$seeded")
             fi
           done
           while IFS= read -r -d '' mod; do
@@ -291,6 +300,9 @@ jobs:
             done < <(objdump -p "$cur" 2>/dev/null | awk '/DLL Name:/{print $3}')
           done
           echo "Bundled $(ls -1 "$OUT"/*.dll 2>/dev/null | wc -l) DLLs"
+          compgen -G "$OUT/libcdio*.dll" >/dev/null || { echo "ERROR: libcdio*.dll missing!" >&2; exit 1; }
+          compgen -G "$OUT/libmpv-*.dll" >/dev/null || { echo "ERROR: libmpv-*.dll missing!" >&2; exit 1; }
+          compgen -G "$OUT/libgtk-4-*.dll" >/dev/null || { echo "ERROR: libgtk-4-*.dll missing!" >&2; exit 1; }
           mkdir -p "$OUT/share/glib-2.0/schemas" "$OUT/lib"
           cp -r "$MINGW_PREFIX/share/glib-2.0/schemas/"* "$OUT/share/glib-2.0/schemas/"
           cp -r "$MINGW_PREFIX/lib/gdk-pixbuf-2.0" "$OUT/lib/"
@@ -385,6 +397,9 @@ jobs:
             done < <("$OBJDUMP" -p "$cur" 2>/dev/null | awk 'tolower($0) ~ /dll name:/ {print $3}')
           done
           echo "Bundled $(ls -1 "$OUT"/*.dll 2>/dev/null | wc -l) DLLs"
+          compgen -G "$OUT/libcdio*.dll" >/dev/null || { echo "ERROR: libcdio*.dll missing!" >&2; exit 1; }
+          compgen -G "$OUT/libmpv-*.dll" >/dev/null || { echo "ERROR: libmpv-*.dll missing!" >&2; exit 1; }
+          compgen -G "$OUT/libgtk-4-*.dll" >/dev/null || { echo "ERROR: libgtk-4-*.dll missing!" >&2; exit 1; }
           mkdir -p "$OUT/share/glib-2.0/schemas" "$OUT/lib"
           cp -r "$MINGW_PREFIX/share/glib-2.0/schemas/"* "$OUT/share/glib-2.0/schemas/"
           cp -r "$MINGW_PREFIX/lib/gdk-pixbuf-2.0" "$OUT/lib/"
@@ -393,9 +408,62 @@ jobs:
           name: spindeck-windows-arm64
           path: dist/spindeck-win-arm64/
 
+  package-windows-installers:
+    needs: [build-windows-x64, build-windows-arm64]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository (SHA-256)
+        shell: bash
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          git fetch --depth 1 origin "${{ github.ref }}"
+          git checkout FETCH_HEAD
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Ensure Inno Setup is installed
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "ISCC.exe not found after installation"
+          }
+          "ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append
+          & $iscc /? 2>&1 | Select-Object -First 3
+      - name: Build Windows x64 and ARM64 installers
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path "Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          if (-not $ver) { throw "Could not read version from Cargo.toml" }
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+          $outDir = (Resolve-Path "dist").Path
+          $x64Src = (Resolve-Path "artifacts\spindeck-windows-x64").Path
+          $arm64Src = (Resolve-Path "artifacts\spindeck-windows-arm64").Path
+
+          Write-Host "==> Building SpinDeck-Setup-x86_64.exe (v$ver)"
+          & $env:ISCC "/DAppVersion=$ver" "/DSourceDir=$x64Src" "/DOutputDir=$outDir" "/DOutputBaseFilename=SpinDeck-Setup-x86_64" "/DArchMode=x64" "packaging\spindeck.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Write-Host "==> Building SpinDeck-Setup-arm64.exe (v$ver)"
+          & $env:ISCC "/DAppVersion=$ver" "/DSourceDir=$arm64Src" "/DOutputDir=$outDir" "/DOutputBaseFilename=SpinDeck-Setup-arm64" "/DArchMode=arm64" "packaging\spindeck.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Get-ChildItem dist\*.exe | Format-Table Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spindeck-windows-installers
+          path: |
+            dist/SpinDeck-Setup-x86_64.exe
+            dist/SpinDeck-Setup-arm64.exe
+
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-linux-x64, build-windows-x64, build-windows-arm64]
+    needs: [build-linux-x64, build-windows-x64, build-windows-arm64, package-windows-installers]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -413,6 +481,8 @@ jobs:
         with:
           generate_release_notes: true
           files: |
+            artifacts/spindeck-windows-installers/SpinDeck-Setup-x86_64.exe
+            artifacts/spindeck-windows-installers/SpinDeck-Setup-arm64.exe
             artifacts/spindeck-linux-x64/SpinDeck-x86_64.AppImage
             artifacts/spindeck-linux-x64/spindeck-linux-x86_64.tar.gz
             artifacts/spindeck-windows-x86_64.zip
